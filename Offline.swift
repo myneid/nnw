@@ -126,7 +126,9 @@ func pump(){
         checkAt=Date().addingTimeInterval(5)
         let was=online
         online=running()
-        if online && !was {retryAt = .distantPast;updateIndex()}
+        if online && !was {retryAt = .distantPast}
+        // Use the existing app check even while idle. Never launch the app or force a feed fetch.
+        if online && (!was || Date() >= nextIndexSync) {updateIndex()}
         if !online {stale=true}
     }
     if online && !safe && replay==nil && !queue.isEmpty && Date()>=retryAt {

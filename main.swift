@@ -59,8 +59,10 @@ var updating:IndexJob?
 var changedDuringRefresh=Ledger()
 var stale=false
 var requestAfterIndex=false
+var nextIndexSync=Date.distantPast
 func updateIndex(_ feeds:Bool=false){
     if updating != nil || forceOffline {return}
+    nextIndexSync=Date().addingTimeInterval(15 * 60)
     changedDuringRefresh=queue
     let task=IndexJob(feeds);updating=task;indexQueue.addOperation(task)
 }
