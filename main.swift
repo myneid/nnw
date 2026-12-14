@@ -148,7 +148,8 @@ func change(_ i:Int,_ op:String)throws {
 }
 var focus=false, loaded:Int?, failed:Int?, photo:Photo?, remote:URL?, kitty=Kitty()
 var useBlocks=args.contains("--blocks") || (demo && !args.contains("--kitty"))
-var painted=false
+var blocksPainted=false
+var lastSize=(0,0)
 var readable=false, lookup=false
 var images=[(URL,Photo)]()
 let previews=OperationQueue()
@@ -300,11 +301,13 @@ var titleCache:(String,Int,(Photo,Int)?)?
 var imageRows=0
 func view(){
     imageRows=0
-    titleKitty.clear();kitty.clear()
-    if painted {clearok(stdscr,true);painted=false}
     erase()
     let w=Int(widthUI()),h=Int(heightUI()),n=h-4
-    guard w>=30,h>=7 else {draw(0,"Resize terminal · q quit");refresh();return}
+    let resized=lastSize != (w,h)
+    lastSize=(w,h)
+    guard w>=30,h>=7 else {
+        titleKitty.clear();kitty.clear();clearok(stdscr,true)
+        draw(0,"Resize terminal · q quit");refresh();return}
     let tag=demo ? "DEMO" : (safe ? "READ ONLY" : "iCloud")
 
     let wide=w>=72, left=wide ? min(48,max(29,w/4)) : (focus ? 0:w)
@@ -392,14 +395,30 @@ func view(){
     }
     draw(h-2,editing ? "/"+query+"_" : (note.isEmpty ? "\(rows.isEmpty ? 0:pos+1)/\(rows.count)  "+tag+"  "+query : note),note.isEmpty ? 4:3)
     draw(h-1,side ? "j/k select   Enter choose   Tab back   r refresh   q quit" : (focus ? "r refresh  h back  j/k scroll  Space/b page  i image  n next  m read  s star  q quit" : "r refresh  j/k move  Enter focus  i image  Tab feeds  / find  m read  s star  q quit"),4)
-    refresh()
-    if let (title,rows)=banner {
-        titleKitty.display(title,right,1,measure,rows)
-        painted=titleKitty.virtual
+    let title=banner.map { Kitty.Placement($0.0,right,1,measure,$0.1) }
+    var picture:Kitty.Placement?
+    if !useBlocks, let (x,y,c,r)=placement, let photo {
+        picture=Kitty.Placement(photo,x,y,c,r)
     }
-    if let (imageX,y,c,r)=placement,let image=photo {
-        if useBlocks {image.blocks(x:imageX,y:y,cols:c,rows:r);painted=true}
-        else {kitty.display(image,imageX,y,c,r);painted=kitty.virtual}
+    // Curses cannot see the placeholder cells we wrote behind its back.
+    // Erase stale cells, but keep unchanged PNGs resident in the terminal.
+    var repaint=resized || blocksPainted
+    if resized || !titleKitty.matches(title) {
+        if titleKitty.shown != nil {repaint=true}
+        titleKitty.clear()
+    }
+    if resized || !kitty.matches(picture) {
+        if kitty.shown != nil {repaint=true}
+        kitty.clear()
+    }
+    if repaint {clearok(stdscr,true)}
+    refresh()
+    titleKitty.display(title,repaint:repaint)
+    kitty.display(picture,repaint:repaint)
+    blocksPainted=false
+    if useBlocks, let (x,y,c,r)=placement, let photo {
+        photo.blocks(x:x,y:y,cols:c,rows:r)
+        blocksPainted=true
     }
 }
 func loop() throws {
