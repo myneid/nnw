@@ -1,0 +1,17 @@
+.DS_Store
+/nnw
+/nnw-*
+/before-*/
+/auto-test.*/
+/offline-check.*/
+/*.scpt
+*.bak*
+/prototype.swift
+/startup.applescript
+/*.py
+/tests/*
+!/tests/highlight.py
+!/tests/offline-sync.sh
+*.article
+headlines-*.json
+pending-*.json
