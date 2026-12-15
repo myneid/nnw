@@ -80,14 +80,26 @@ func (s *State) sidebar(at painter, rows []int, pos, left, h, filter int, feed, 
 			unread++
 		}
 	}
-	label := []string{"All Articles", "All Unread", "Starred"}[filter]
+	label := viewNames[filter]
+	if filter == viewAll {
+		label = "All Articles"
+	}
 	if feed != "" && len(rows) > 0 {
-		label = s.Items[rows[pos]].Source
+		label += " · " + s.Items[rows[pos]].Source
 	}
 	if query != "" {
-		label = "Search · " + query
+		label += " · /" + query
 	}
-	badge := fmt.Sprintf("%d unread", unread)
+	badge := fmt.Sprintf("%d articles · %d unread", len(rows), unread)
+	if filter == viewUnread {
+		badge = fmt.Sprintf("%d unread", len(rows))
+	}
+	if filter == viewRead {
+		badge = fmt.Sprintf("%d read", len(rows))
+	}
+	if filter == viewStarred {
+		badge = fmt.Sprintf("%d starred", len(rows))
+	}
 	if offline {
 		badge += " · offline"
 	}

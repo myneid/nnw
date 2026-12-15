@@ -199,7 +199,7 @@ func (s *State) ui(note string) error {
 			at(row, 1, "\033[2K")
 		}
 		if left == 0 && len(rows) > 0 {
-			center(at, 1, 1, w, muted, fmt.Sprintf("%s  ·  %d / %d", backend, pos+1, len(rows)))
+			center(at, 1, 1, w, muted, fmt.Sprintf("%s  ·  %d / %d", viewNames[filter], pos+1, len(rows)))
 		}
 		i := -1
 		showTitle, showImage := false, false
@@ -210,7 +210,9 @@ func (s *State) ui(note string) error {
 			at(7, 3, clip("    i   Import an OPML file", w-3))
 			at(9, 3, clip("r   Refresh after adding feeds", w-3))
 		} else if len(rows) == 0 {
-			at(3, 2, "No matching headlines")
+			center(at, 1, 1, w, strong, viewNames[filter]+" · 0 articles")
+			center(at, 3, 1, w, muted, "No matching headlines")
+			center(at, 5, 1, w, accent, "1  Show all articles")
 		}
 		if len(rows) > 0 {
 			i = rows[pos]
@@ -233,7 +235,7 @@ func (s *State) ui(note string) error {
 					note = "Preview unavailable"
 				}
 			}
-			if auto && !strings.Contains(a.Body, "(No article text in feed.)") && !readOnly && !a.Seen && a.Body != "" && filter != 1 {
+			if auto && !strings.Contains(a.Body, "(No article text in feed.)") && !readOnly && !a.Seen && a.Body != "" && filter != viewUnread {
 				if e := s.change(i, "read"); e != nil {
 					return e
 				}
@@ -302,7 +304,7 @@ func (s *State) ui(note string) error {
 			buf.WriteString(photo.clear())
 		}
 		at(h-1, 1, "\033[33m"+clip(note, w)+"\033[0m")
-		at(h, 1, muted+clip("F feeds  j/k select  space/b scroll  m read  s star  f filter  Tab feed  / search  r sync  q quit", w)+reset)
+		at(h, 1, viewBar(filter, w))
 		fmt.Print(buf.String())
 		var ch byte
 		var e error
@@ -375,8 +377,12 @@ func (s *State) ui(note string) error {
 			off += advance
 		case 'b':
 			off = max(0, off-h+6)
-		case 'f':
-			filter = (filter + 1) % 3
+		case 'f', '1', '2', '3', '4', 'a', 'u', 'd', '*':
+			filter = chooseView(ch, filter)
+			if ch == '1' || ch == 'a' {
+				feed = ""
+				query = ""
+			}
 			pos = 0
 			off = 0
 			auto = true
@@ -433,6 +439,10 @@ func (s *State) ui(note string) error {
 			if e = save(stateFile, s); e != nil {
 				return e
 			}
+			if !matches(s.Items[i], filter, feed, query) {
+				off = 0
+				auto = true
+			}
 			note = "Saved • " + strconv.Itoa(len(s.Pending)) + " pending"
 		case 'r', 'R':
 			if offline {
@@ -467,6 +477,59 @@ func (s *State) ui(note string) error {
 	}
 }
 
+const (
+	viewAll = iota
+	viewUnread
+	viewRead
+	viewStarred
+)
+
+var viewNames = []string{"All", "Unread", "Read", "Starred"}
+
+func chooseView(ch byte, current int) int {
+	switch ch {
+	case 'a', '1':
+		return viewAll
+	case 'u', '2':
+		return viewUnread
+	case 'd', '3':
+		return viewRead
+	case '*', '4':
+		return viewStarred
+	}
+	return (current + 1) % len(viewNames)
+}
+func viewBar(active, w int) string {
+	var b strings.Builder
+	for j, name := range viewNames {
+		style := muted
+		if j == active {
+			style = selected + strong
+		}
+		fmt.Fprintf(&b, "%s%d %s%s ", style, j+1, name, reset)
+	}
+	if w >= 44 {
+		b.WriteString(muted + clip(" F feeds  j/k move  m read/unread  s star  Tab feed  / search  r sync  q quit", w-34) + reset)
+	}
+	return b.String()
+}
 func matches(a Article, filter int, feed, query string) bool {
-	return !(filter == 1 && a.Seen || filter == 2 && !a.Star || feed != "" && a.Feed != feed || !strings.Contains(strings.ToLower(a.Title+" "+a.Source), strings.ToLower(query)))
+	if feed != "" && a.Feed != feed {
+		return false
+	}
+	switch filter {
+	case viewUnread:
+		if a.Seen {
+			return false
+		}
+	case viewRead:
+		if !a.Seen {
+			return false
+		}
+	case viewStarred:
+		if !a.Star {
+			return false
+		}
+	}
+	return query == "" || strings.Contains(strings.ToLower(a.Title+" "+a.Source), strings.ToLower(query))
 }
