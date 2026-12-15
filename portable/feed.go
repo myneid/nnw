@@ -199,6 +199,9 @@ func (s *State) refreshLocal() error {
 	}
 	var errs []error
 	for _, u := range s.Feeds {
+		if s.Paused[u] {
+			continue
+		}
 		var b []byte
 		var e error
 		if strings.HasPrefix(u, "/") {

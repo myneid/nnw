@@ -54,6 +54,7 @@ type Snapshot struct {
 	Generation uint64
 }
 type State struct {
+	Paused          map[string]bool
 	Origin, Device  string
 	Feeds           []string
 	Items           []Article

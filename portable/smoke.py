@@ -26,3 +26,22 @@ with open(os.path.join(root,'state.json')) as f:
     a,b=json.load(f)['Items']
 assert a['Seen'] and b['Star'] and not b['Seen']
 print('Offline PTY OK')
+
+fresh=tempfile.mkdtemp()
+pid,fd=pty.fork()
+if not pid:
+    fcntl.ioctl(1,termios.TIOCSWINSZ,struct.pack('HHHH',32,100,0,0))
+    os.execv(args[0],[args[0],'--store',fresh])
+wait(b'Welcome to nnw')
+os.write(fd,b'F')
+wait(b'Subscriptions')
+os.write(fd,b'a\r')
+wait(b'HTTPS URL')
+os.write(fd,os.fsencode(feed)+b'\r')
+wait(b'Subscribed')
+os.write(fd,b'q\rr')
+wait(b'Alpha')
+os.write(fd,b'q')
+wait(b"\033[?1049l")
+assert os.waitpid(pid,0)[1]==0
+print("First run + add + refresh OK")

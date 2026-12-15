@@ -1,4 +1,27 @@
-# nnw
+# nnw — terminal news reader
+
+Read RSS and Atom on **Linux or macOS** without a cloud account. The experimental portable edition stores articles locally and can optionally sync with NetNewsWire via a Mac. The original Swift reader is still available below.
+
+![Portable reader with three sample articles](portable/preview.svg)
+
+## Get started with the portable reader
+
+From the repository root with Go 1.23 or newer:
+
+```sh
+cd portable
+go build -o nnw-portable .
+./nnw-portable
+```
+
+Press **F**, type **a** and press Return to subscribe, or **i** and Return to import OPML. Enter **q** to return, then press **r** to refresh. Use **j/k** to browse and **s** to star a story.
+
+For packaged builds, choose the archive for your OS (darwin = macOS) and CPU (amd64 = Intel/AMD, arm64 = Apple silicon or ARM Linux). Compare its SHA-256 to the release checksum before extracting. Run the extracted `./nnw-portable` from a terminal. Mac packages are not notarized.
+
+[Portable setup, keyboard shortcuts and sync options](portable/README.md)
+
+## Original macOS reader
+
 Local Swift terminal reader for one active NetNewsWire iCloud account on macOS.
 Open the Mac app for initial imports and syncing; saved articles work with it closed. The terminal may need macOS Automation consent.
 Build with sh build.sh (Xcode command line tools); leave bridge.applescript beside nnw.

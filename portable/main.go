@@ -23,7 +23,11 @@ func main() {
 	}
 }
 func run() error {
-	var add, source string
+	var add, source, importPath, exportPath string
+	var feeds bool
+	flag.StringVar(&importPath, "import-opml", "", "add HTTPS subscriptions without fetching")
+	flag.StringVar(&exportPath, "export-opml", "", "write new OPML file")
+	flag.BoolVar(&feeds, "feeds", false, "list local subscriptions")
 	var serve, pub, list, once bool
 	var every time.Duration
 	flag.StringVar(&backend, "backend", "local", "local | netnewswire | remote | directory | freshrss")
@@ -115,16 +119,49 @@ func run() error {
 			return e
 		}
 	}
-	if add != "" {
-		if backend != "local" || readOnly || (!filepath.IsAbs(add) && resolve(add, add) == "") {
-			return errors.New("--add requires a local backend and HTTPS URL or absolute file")
+	if add != "" || importPath != "" || exportPath != "" || feeds {
+		if backend != "local" {
+			return errors.New("feed management requires local backend")
 		}
-		for _, u := range s.Feeds {
-			if u == add {
-				return errors.New("already subscribed")
+		count := 0
+		for _, b := range []bool{add != "", importPath != "", exportPath != "", feeds} {
+			if b {
+				count++
 			}
 		}
-		s.Feeds = append(s.Feeds, add)
+		if count != 1 || source != "" {
+			return errors.New("choose one subscription action")
+		}
+		if feeds {
+			for i, u := range s.Feeds {
+				fmt.Printf("%d  %s  %s\n", i+1, s.status(u), clean(u))
+			}
+			return nil
+		}
+		if exportPath != "" {
+			msg, err := s.exportOPML(exportPath)
+			if err == nil {
+				fmt.Println(msg)
+			}
+			return err
+		}
+		if readOnly {
+			return errors.New("read only")
+		}
+		if importPath != "" {
+			msg, err := s.importOPML(importPath)
+			if err != nil {
+				return err
+			}
+			if e = save(stateFile, &s); e != nil {
+				return e
+			}
+			fmt.Println(msg)
+			return nil
+		}
+		if e = s.subscribe(add); e != nil {
+			return e
+		}
 	}
 	if e = save(stateFile, &s); e != nil {
 		return e
@@ -146,7 +183,7 @@ func run() error {
 			time.Sleep(every)
 			continue
 		}
-		if len(s.Items) == 0 {
+		if len(s.Items) == 0 && backend != "local" {
 			if err != nil {
 				return err
 			}

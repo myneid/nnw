@@ -15,7 +15,7 @@ A second executable, not a replacement for the Swift app. Go 1.23+, no downloade
     ./nnw-portable
     ./nnw-portable --offline --list
 
-Repeat --add for additional subscriptions. Local RSS 2.0/Atom retains previously downloaded entries; read/star state is private. HTTPS publisher requests use public IPv4 only. Basic HTML-to-text conversion. No OPML, pruning, full web reader or web-page image fallback yet.
+Repeat --add for additional subscriptions. Local RSS 2.0/Atom retains previously downloaded entries; read/star state is private. HTTPS publisher requests use public IPv4 only. Basic HTML-to-text conversion. No automatic pruning, full web reader or web-page image fallback yet.
 
 ## Controls and data
 
@@ -60,3 +60,18 @@ Fixture-tested only. Start read-only. Uses the latest server page and retains ol
 ## Testing scope
 
 The embedded bridge is a copy of ../bridge.applescript; a test checks parity. The test suite exercises parsing, persistence, per-device queues, duplicate delivery, rejected changes, fake SSH and simulated Fever responses. No live flag writes in tests. smoke.py drives the local executable through a private PTY.
+
+## First launch and subscriptions
+
+Launch nnw-portable without arguments. Press uppercase F to manage local feeds. Type a command and press Return: a to add an HTTPS URL or absolute local file, i to import OPML, e to export a new OPML file, or a feed number to pause/resume updates without losing old stories. Use n/p for pages. Type q and Return, then press r in the reader to fetch. Offline mode never fetches.
+
+    ./nnw-portable --import-opml subscriptions.opml
+    ./nnw-portable --feeds
+    ./nnw-portable --sync
+    ./nnw-portable --export-opml new-backup.opml
+
+Import does not contact publishers. It flattens folders, skips non-HTTPS URLs and duplicates, and accepts up to 8 MiB. Review imported feeds before syncing. Export includes paused subscriptions but not pause state, local paths, or reading history. It refuses to overwrite files. Feed URLs may contain private tokens; keep exports private.
+
+## Packaging
+
+Run sh package.sh to build four archives in dist/packages with SHA256SUMS. Verify with sha256sum -c SHA256SUMS or shasum -a 256 -c SHA256SUMS alongside all four archives. Mac builds are not notarized. CI runs tests on macOS and Linux; pushing a portable-v* tag creates a draft for review, not a public release.
