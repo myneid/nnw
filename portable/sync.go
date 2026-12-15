@@ -1,0 +1,282 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+)
+
+//go:embed bridge.applescript
+var script string
+var call = func(args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", append([]string{"-"}, args...)...)
+	cmd.Stdin = strings.NewReader(script)
+	b, e := cmd.Output()
+	if e != nil {
+		return nil, fmt.Errorf("NetNewsWire bridge: %w (check app and Automation access)", e)
+	}
+	return b, nil
+}
+
+func macList() ([]Article, error) {
+	b, e := call("list")
+	if e != nil {
+		return nil, e
+	}
+	var root []json.RawMessage
+	if json.Unmarshal(b, &root) != nil || len(root) != 2 {
+		return nil, errors.New("bad account response")
+	}
+	var feeds [][]json.RawMessage
+	if e = json.Unmarshal(root[1], &feeds); e != nil {
+		return nil, e
+	}
+	var items []Article
+	now := time.Now().Unix()
+	decode := func(row []json.RawMessage, fields ...any) bool {
+		if len(row) != len(fields) {
+			return false
+		}
+		for i, p := range fields {
+			if json.Unmarshal(row[i], p) != nil {
+				return false
+			}
+		}
+		return true
+	}
+	for _, f := range feeds {
+		var feed, name string
+		var rows [][]json.RawMessage
+		if !decode(f, &feed, &name, &rows) {
+			return nil, errors.New("bad feed row")
+		}
+		for _, r := range rows {
+			a := Article{Feed: feed, Source: name}
+			var age float64
+			if !decode(r, &a.ID, &a.Title, &a.Seen, &a.Star, &age) {
+				return nil, errors.New("bad story row")
+			}
+			a.When = now - int64(age)
+			items = append(items, a)
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].When > items[j].When })
+	return items, nil
+}
+func preview(a Article, skipImages bool) (Article, error) {
+	b, e := call("preview", a.Feed, a.ID, a.Title)
+	if e != nil {
+		return a, e
+	}
+	parts := strings.SplitN(string(b), "\n", 3)
+	if len(parts) != 3 {
+		return a, errors.New("bad preview")
+	}
+	a.URL = parts[0]
+	a.Image = parts[1]
+	a.Body = plain(parts[2])
+	if m := img.FindStringSubmatch(parts[2]); a.Image == "" && len(m) > 1 {
+		a.Image = resolve(a.URL, m[1])
+	}
+	if !skipImages && a.Image == "" && strings.HasPrefix(a.Feed, "http") {
+		u := strings.Replace(a.Feed, "http://feeds.feedburner.com/", "https://feeds.feedburner.com/", 1)
+		if b, e := fetch(u, 12<<20); e == nil {
+			rows, _ := parseFeed(u, b)
+			for _, r := range rows {
+				if r.ID == a.ID || r.URL != "" && r.URL == a.URL {
+					a.Image = r.Image
+					break
+				}
+			}
+		}
+	}
+	return a, nil
+}
+
+var deviceRE = regexp.MustCompile("^[a-f0-9]{32}$")
+
+func applyQueue(v *Snapshot, r Request) error {
+	if !deviceRE.MatchString(r.Device) {
+		return errors.New("invalid device")
+	}
+	if v.Ack == nil {
+		v.Ack = map[string]uint64{}
+	}
+	for _, c := range r.Changes {
+		if c.Seq <= v.Ack[r.Device] {
+			continue
+		}
+		if c.Seq != v.Ack[r.Device]+1 {
+			return errors.New("missing change")
+		}
+		a := Article{Feed: c.Feed, ID: c.ID, Title: c.Title}
+		if e := c.apply(&a); e != nil {
+			return e
+		}
+		b, e := call(c.Op, c.Feed, c.ID, c.Title)
+		if e != nil {
+			return e
+		}
+		flags := strings.Split(strings.ToLower(strings.TrimSpace(string(b))), ":")
+		i := 0
+		want := a.Seen
+		if c.Op == "star" || c.Op == "unstar" {
+			i = 1
+			want = a.Star
+		}
+		if len(flags) != 2 || flags[i] != fmt.Sprint(want) {
+			return errors.New("unconfirmed update")
+		}
+		v.Ack[r.Device] = c.Seq
+	}
+	return nil
+}
+func macSync(r Request) (Snapshot, error) {
+	var v Snapshot
+	if r.Preview != nil {
+		a, e := preview(*r.Preview, r.NoImages)
+		v.Items = []Article{a}
+		return v, e
+	}
+	dir := filepath.Join(home, ".local/share/nnw-portable/bridge")
+	f, e := lock(dir)
+	if e != nil {
+		return v, e
+	}
+	defer f.Close()
+	path := filepath.Join(dir, "ack.json")
+	if e = load(path, &v.Ack); e != nil && !os.IsNotExist(e) {
+		return v, e
+	}
+	err := applyQueue(&v, r)
+	if e = save(path, v.Ack); e != nil {
+		return v, e
+	}
+	if err != nil {
+		return v, err
+	}
+	v.Items, e = macList()
+	return v, e
+}
+func exchange(r Request) (Snapshot, error) {
+	if backend == "netnewswire" {
+		return macSync(r)
+	}
+	var v Snapshot
+	if backend == "directory" {
+		if !readOnly && len(r.Changes) > 0 {
+			if e := save(filepath.Join(shared, "out-"+r.Device+".json"), r); e != nil {
+				return v, e
+			}
+		}
+		e := load(filepath.Join(shared, "snapshot.json"), &v)
+		return v, e
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	b, e := json.Marshal(r)
+	if e != nil {
+		return v, e
+	}
+	cmd := exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "--", server, "~/.local/bin/nnw-portable --serve")
+	cmd.Stdin = bytes.NewReader(b)
+	b, e = cmd.Output()
+	if e != nil {
+		return v, fmt.Errorf("SSH bridge: %w", e)
+	}
+	e = json.Unmarshal(b, &v)
+	return v, e
+}
+func publish() error {
+	f, e := lock(filepath.Join(home, ".local/share/nnw-portable/bridge"))
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	path := filepath.Join(shared, "snapshot.json")
+	var v Snapshot
+	if e = load(path, &v); e != nil && !os.IsNotExist(e) {
+		return e
+	}
+	paths, e := filepath.Glob(filepath.Join(shared, "out-*.json"))
+	if e != nil {
+		return e
+	}
+	var errs []error
+	for _, p := range paths {
+		var r Request
+		if e = load(p, &r); e != nil {
+			return e
+		}
+		if filepath.Base(p) != "out-"+r.Device+".json" {
+			return errors.New("wrong outbox")
+		}
+		if e = applyQueue(&v, r); e != nil {
+			errs = append(errs, e)
+		}
+	}
+	old := map[string]Article{}
+	for _, a := range v.Items {
+		old[a.key()] = a
+	}
+	v.Items, e = macList()
+	if e != nil {
+		return e
+	}
+	n := 0
+	for i, a := range v.Items {
+		if b := old[a.key()]; b.Title == a.Title && b.Body != "" {
+			a.URL = b.URL
+			a.Image = b.Image
+			a.Body = b.Body
+			v.Items[i] = a
+			continue
+		}
+		if n < limit {
+			n++
+			if b, err := preview(a, noImages); err == nil {
+				v.Items[i] = b
+			} else {
+				errs = append(errs, err)
+				break
+			}
+		}
+	}
+	v.Generation++
+	if e = save(path, v); e != nil {
+		return e
+	}
+	return errors.Join(errs...)
+}
+func (s *State) refresh() error {
+	if offline {
+		return nil
+	}
+	if backend == "local" {
+		return s.refreshLocal()
+	}
+	if backend == "freshrss" {
+		return s.fresh()
+	}
+	r := Request{Device: s.Device}
+	if !readOnly {
+		r.Changes = s.Pending
+	}
+	v, e := exchange(r)
+	if e != nil {
+		return e
+	}
+	return s.merge(v)
+}
