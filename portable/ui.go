@@ -3,7 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"encoding/base64"
+
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -29,27 +29,48 @@ func marker(a Article) string {
 	return m + " "
 }
 func clip(s string, n int) string {
-	r := []rune(clean(s))
-	if len(r) > n {
-		r = r[:n]
+	s = clean(s)
+	for i, r := range s {
+		n -= cells(r)
+		if n < 0 {
+			return s[:i]
+		}
 	}
-	return string(r)
+	return s
 }
 func wrap(s string, n int) []string {
+	n = max(2, n)
 	var lines []string
 	for _, p := range strings.Split(s, "\n") {
 		line := ""
-		for _, w := range strings.Fields(clean(p)) {
-			if len([]rune(line+" "+w)) > n && line != "" {
+		used := 0
+		for _, word := range strings.Fields(clean(p)) {
+			size := span(word)
+			if used > 0 && used+1+size > n {
 				lines = append(lines, line)
 				line = ""
+				used = 0
 			}
-			for len([]rune(w)) > n {
-				r := []rune(w)
-				lines = append(lines, string(r[:n]))
-				w = string(r[n:])
+			for size > n {
+				end := 0
+				cols := 0
+				for i, r := range word {
+					if cols+cells(r) > n {
+						end = i
+						break
+					}
+					cols += cells(r)
+				}
+				lines = append(lines, word[:end])
+				word = word[end:]
+				size -= cols
 			}
-			line = strings.TrimSpace(line + " " + w)
+			if line != "" {
+				line += " "
+				used++
+			}
+			line += word
+			used += size
 		}
 		lines = append(lines, line)
 	}
@@ -61,49 +82,44 @@ func stty(args ...string) string {
 	b, _ := c.Output()
 	return strings.TrimSpace(string(b))
 }
-func picture(a Article) string {
-	if !kitty || noImages || a.Image == "" {
-		return ""
-	}
+func picture(a Article, width, capacity int) ([]byte, int, int) {
 	path := filepath.Join(dir, "images", hash(a.Image)+".png")
 	b, e := os.ReadFile(path)
-	if e != nil {
-		if offline {
-			return ""
+	if e != nil || a.Image == "" {
+		if cached := swiftImage(a); len(cached) > 0 {
+			b = cached
+		} else {
+			if offline || a.Image == "" {
+				return nil, 0, 0
+			}
+			data, e := fetch(a.Image, 6<<20)
+			if e != nil {
+				return nil, 0, 0
+			}
+			cfg, _, e := image.DecodeConfig(bytes.NewReader(data))
+			if e != nil || cfg.Width < 2 || cfg.Height < 2 || cfg.Width > 8192 || cfg.Height > 8192 || cfg.Width*cfg.Height > 16000000 {
+				return nil, 0, 0
+			}
+			src, _, e := image.Decode(bytes.NewReader(data))
+			if e != nil {
+				return nil, 0, 0
+			}
+			var buf bytes.Buffer
+			if png.Encode(&buf, src) != nil {
+				return nil, 0, 0
+			}
+			b = buf.Bytes()
+			_ = write(path, b)
 		}
-		data, e := fetch(a.Image, 6<<20)
-		if e != nil {
-			return ""
-		}
-		cfg, _, e := image.DecodeConfig(bytes.NewReader(data))
-		if e != nil || cfg.Width < 2 || cfg.Height < 2 || cfg.Width > 8192 || cfg.Height > 8192 || cfg.Width*cfg.Height > 16000000 {
-			return ""
-		}
-		src, _, e := image.Decode(bytes.NewReader(data))
-		if e != nil {
-			return ""
-		}
-		var buf bytes.Buffer
-		if png.Encode(&buf, src) != nil {
-			return ""
-		}
-		b = buf.Bytes()
-		_ = write(path, b)
 	}
-	data := base64.StdEncoding.EncodeToString(b)
-	var out strings.Builder
-	opt := "a=T,f=100,i=71234,c=34,r=9,C=1,q=2,"
-	for len(data) > 0 {
-		n := min(4096, len(data))
-		m := 0
-		if n < len(data) {
-			m = 1
-		}
-		fmt.Fprintf(&out, "\033_G%sm=%d;%s\033\\", opt, m, data[:n])
-		data = data[n:]
-		opt = ""
+	cfg, err := png.DecodeConfig(bytes.NewReader(b))
+	if err != nil || cfg.Height < 1 || cfg.Width < 1 {
+		return nil, 0, 0
 	}
-	return out.String()
+	aspect := float64(cfg.Width) / float64(cfg.Height)
+	rows := min(capacity, max(1, int(float64(width)/(2*aspect)+0.5)))
+	cols := min(width, max(1, int(2*float64(rows)*aspect+0.5)))
+	return b, cols, rows
 }
 
 type keyStream chan byte
@@ -155,19 +171,17 @@ func (s *State) ui(note string) error {
 	input := bufio.NewReader(keyStream(keys))
 	pos, off, filter := 0, 0, 0
 	query, feed := "", ""
-	last := ""
+	var title, photo layer
+	attempted := map[string]bool{}
+	imageRows := 0
 	auto := true
-	defer func() {
-		if last != "" {
-			fmt.Print("\033_Ga=d,d=I,i=71234,q=2\033\\")
-		}
-	}()
+	defer func() { fmt.Print(title.clear(), photo.clear()) }()
 	for {
 		h, w := 24, 80
 		fmt.Sscan(stty("size"), &h, &w)
 		h = max(h, 10)
 		w = max(w, 36)
-		left := min(42, w/3)
+		left := min(50, max(29, w/4))
 		if w < 72 {
 			left = 0
 		}
@@ -184,9 +198,11 @@ func (s *State) ui(note string) error {
 		for row := 1; row <= h; row++ {
 			at(row, 1, "\033[2K")
 		}
-		at(1, 1, "\033[1;36m"+clip(fmt.Sprintf("nnw • %s  %s  %d/%d  queued %d  %s", backend, []string{"All", "Unread", "Starred"}[filter], min(pos+1, len(rows)), len(rows), len(s.Pending), query), w)+"\033[0m")
+		if left == 0 && len(rows) > 0 {
+			center(at, 1, 1, w, muted, fmt.Sprintf("%s  ·  %d / %d", viewNames[filter], pos+1, len(rows)))
+		}
 		i := -1
-		key := ""
+		showTitle, showImage := false, false
 		if len(s.Items) == 0 && backend == "local" {
 			at(3, 3, "Welcome to nnw")
 			at(5, 3, clip("F   Manage feeds", w-3))
@@ -194,12 +210,18 @@ func (s *State) ui(note string) error {
 			at(7, 3, clip("    i   Import an OPML file", w-3))
 			at(9, 3, clip("r   Refresh after adding feeds", w-3))
 		} else if len(rows) == 0 {
-			at(3, 2, "No matching headlines")
+			center(at, 1, 1, w, strong, viewNames[filter]+" · 0 articles")
+			center(at, 3, 1, w, muted, "No matching headlines")
+			center(at, 5, 1, w, accent, "1  Show all articles")
 		}
 		if len(rows) > 0 {
 			i = rows[pos]
 			a := &s.Items[i]
-			if auto && !offline && a.Body == "" && (backend == "remote" || backend == "netnewswire") {
+			needsImage := kitty && !noImages && a.Image == "" && !attempted[a.key()] && (backend == "remote" || backend == "netnewswire") && len(swiftImage(*a)) == 0
+			if auto && !offline && (a.Body == "" || needsImage) && (backend == "remote" || backend == "netnewswire") {
+				if kitty && !noImages {
+					attempted[a.key()] = true
+				}
 				fmt.Print("\033[1;1HLoading preview…")
 				if v, e := exchange(Request{Device: s.Device, Preview: a, NoImages: noImages || !kitty}); e == nil && len(v.Items) == 1 && v.Items[0].key() == a.key() {
 					b := v.Items[0]
@@ -213,7 +235,7 @@ func (s *State) ui(note string) error {
 					note = "Preview unavailable"
 				}
 			}
-			if auto && !strings.Contains(a.Body, "(No article text in feed.)") && !readOnly && !a.Seen && a.Body != "" && filter != 1 {
+			if auto && !strings.Contains(a.Body, "(No article text in feed.)") && !readOnly && !a.Seen && a.Body != "" && filter != viewUnread {
 				if e := s.change(i, "read"); e != nil {
 					return e
 				}
@@ -223,51 +245,66 @@ func (s *State) ui(note string) error {
 			}
 			auto = false
 			if left > 0 {
-				start := max(0, pos-(h-4)/4)
-				for j := start; j < len(rows) && 2*(j-start)+3 < h-1; j++ {
-					b := s.Items[rows[j]]
-					y := 2 + 2*(j-start)
-					if j == pos {
-						buf.WriteString("\033[44;97m")
+				s.sidebar(at, rows, pos, left, h, filter, feed, query)
+			}
+			x, width := articleColumn(w, left)
+			lines, titleN := articleLines(*a, width)
+			y := 2
+			capacity := h - 3
+			imageRows = 0
+			if off == 0 && kitty && !noImages {
+				if !*plainTitle && width >= 38 && capacity >= 14 {
+					n := title.show(&buf, fmt.Sprintf("%d:%s", w, a.Title), y, x, width, func() ([]byte, int, int) { return headline(a.Title, width) })
+					if n > 0 {
+						showTitle = true
+						lines = lines[titleN:]
+						titleN = 0
+						y += n
+						capacity -= n
+						imageRows += n
 					}
-					at(y, 1, clip(marker(b)+" "+b.Source, left-2))
-					at(y+1, 1, clip(b.Title, left-2))
-					buf.WriteString("\033[0m")
+				}
+				if (a.Image != "" || backend == "netnewswire" && a.URL != "") && capacity-titleN >= 9 {
+					n := photo.show(&buf, fmt.Sprintf("%d:%d:%d:%s:%s", w, h, y+titleN, a.Image, a.URL), y+titleN+2, x, width, func() ([]byte, int, int) { return picture(*a, width, capacity-titleN-5) })
+					if n > 0 {
+						showImage = true
+						imageRows += n
+					}
 				}
 			}
-			width := w - left - 2
-			at(2, left+1, "\033[1m"+clip(a.Source, width)+"\033[0m")
-			lines := wrap(a.Title+"\n\n"+first(a.Body, "No cached article text")+"\n\n"+a.URL, width)
-			y := 3
-			if off == 0 && kitty && !noImages && a.Image != "" && h >= 20 {
-				key = a.Image
-				if key != last {
-					if last != "" {
-						buf.WriteString("\033_Ga=d,d=I,i=71234,q=2\033\\")
-					}
-					pic := picture(*a)
-					if pic == "" {
-						key = ""
-					} else {
-						at(y, left+1, pic)
-					}
-				}
-				if key != "" {
-					y += 10
-				}
+			maxOff := max(0, len(lines)-capacity)
+			if kitty && !noImages && a.Image != "" {
+				maxOff = max(1, maxOff)
 			}
-			off = min(off, max(0, len(lines)-1))
+			off = min(off, maxOff)
 			for j := off; j < len(lines) && y < h-1; j++ {
-				at(y, left+1, lines[j])
+				if j == titleN+2 && showImage {
+					y += photo.rows
+				}
+				if y >= h-1 {
+					break
+				}
+				switch {
+				case j < titleN:
+					center(at, y, x, width, strong, lines[j])
+				case j == titleN:
+					center(at, y, x, width, accent, lines[j])
+				case j == titleN+1:
+					at(y, x, rule+lines[j]+reset)
+				default:
+					at(y, x, lines[j])
+				}
 				y++
 			}
 		}
-		if last != "" && key == "" {
-			buf.WriteString("\033_Ga=d,d=I,i=71234,q=2\033\\")
+		if !showTitle {
+			buf.WriteString(title.clear())
 		}
-		last = key
+		if !showImage {
+			buf.WriteString(photo.clear())
+		}
 		at(h-1, 1, "\033[33m"+clip(note, w)+"\033[0m")
-		at(h, 1, clip("F feeds  j/k select  space/b scroll  m read  s star  f filter  Tab feed  / search  r sync  q quit", w))
+		at(h, 1, viewBar(filter, w))
 		fmt.Print(buf.String())
 		var ch byte
 		var e error
@@ -296,15 +333,22 @@ func (s *State) ui(note string) error {
 		}
 		note = ""
 		switch ch {
+		case 'i':
+			fmt.Print(photo.clear())
+			if i >= 0 {
+				delete(attempted, s.Items[i].key())
+			}
+			off = 0
+			auto = true
+		case 'v':
+			kitty = !kitty
+			off = 0
 		case 'F':
 			if backend != "local" {
 				note = "Manage feeds on the upstream service"
 				continue
 			}
-			if last != "" {
-				fmt.Print("\033_Ga=d,d=I,i=71234,q=2\033\\")
-				last = ""
-			}
+			fmt.Print(title.clear(), photo.clear())
 			note, e = s.manager(input, h, w)
 			if e != nil {
 				return e
@@ -326,11 +370,19 @@ func (s *State) ui(note string) error {
 			off = 0
 			auto = true
 		case ' ':
-			off += h - 6
+			advance := h - 6
+			if imageRows > 0 {
+				advance = max(1, advance-imageRows)
+			}
+			off += advance
 		case 'b':
 			off = max(0, off-h+6)
-		case 'f':
-			filter = (filter + 1) % 3
+		case 'f', '1', '2', '3', '4', 'a', 'u', 'd', '*':
+			filter = chooseView(ch, filter)
+			if ch == '1' || ch == 'a' {
+				feed = ""
+				query = ""
+			}
 			pos = 0
 			off = 0
 			auto = true
@@ -387,6 +439,10 @@ func (s *State) ui(note string) error {
 			if e = save(stateFile, s); e != nil {
 				return e
 			}
+			if !matches(s.Items[i], filter, feed, query) {
+				off = 0
+				auto = true
+			}
 			note = "Saved • " + strconv.Itoa(len(s.Pending)) + " pending"
 		case 'r', 'R':
 			if offline {
@@ -421,6 +477,59 @@ func (s *State) ui(note string) error {
 	}
 }
 
+const (
+	viewAll = iota
+	viewUnread
+	viewRead
+	viewStarred
+)
+
+var viewNames = []string{"All", "Unread", "Read", "Starred"}
+
+func chooseView(ch byte, current int) int {
+	switch ch {
+	case 'a', '1':
+		return viewAll
+	case 'u', '2':
+		return viewUnread
+	case 'd', '3':
+		return viewRead
+	case '*', '4':
+		return viewStarred
+	}
+	return (current + 1) % len(viewNames)
+}
+func viewBar(active, w int) string {
+	var b strings.Builder
+	for j, name := range viewNames {
+		style := muted
+		if j == active {
+			style = selected + strong
+		}
+		fmt.Fprintf(&b, "%s%d %s%s ", style, j+1, name, reset)
+	}
+	if w >= 44 {
+		b.WriteString(muted + clip(" F feeds  j/k move  m read/unread  s star  Tab feed  / search  r sync  q quit", w-34) + reset)
+	}
+	return b.String()
+}
 func matches(a Article, filter int, feed, query string) bool {
-	return !(filter == 1 && a.Seen || filter == 2 && !a.Star || feed != "" && a.Feed != feed || !strings.Contains(strings.ToLower(a.Title+" "+a.Source), strings.ToLower(query)))
+	if feed != "" && a.Feed != feed {
+		return false
+	}
+	switch filter {
+	case viewUnread:
+		if a.Seen {
+			return false
+		}
+	case viewRead:
+		if !a.Seen {
+			return false
+		}
+	case viewStarred:
+		if !a.Star {
+			return false
+		}
+	}
+	return query == "" || strings.Contains(strings.ToLower(a.Title+" "+a.Source), strings.ToLower(query))
 }

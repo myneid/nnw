@@ -45,3 +45,17 @@ os.write(fd,b'q')
 wait(b"\033[?1049l")
 assert os.waitpid(pid,0)[1]==0
 print("First run + add + refresh OK")
+
+# First is read; Second is unread and starred from the earlier test.
+pid,fd=pty.fork()
+if not pid:
+    fcntl.ioctl(1,termios.TIOCSWINSZ,struct.pack('HHHH',32,100,0,0))
+    os.execv(args[0],args+['--offline'])
+wait(b'All Articles')
+for key,label in [(b'2',b'Beta'),(b'm',b'No matching headlines'),(b'3',b'2 read'),(b'4',b'Beta'),(b's',b'No matching headlines'),(b'1',b'Alpha')]:
+    os.write(fd,key)
+    wait(label)
+os.write(fd,b'q')
+wait(b"\033[?1049l")
+assert os.waitpid(pid,0)[1]==0
+print("All, unread, read and starred views OK")

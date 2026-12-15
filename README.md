@@ -33,7 +33,7 @@ Run nnw --demo for sample data, nnw --read-only for no writes, or nnw for normal
 - h, left or Esc returns. Space/b page. n opens the next unread story.
 - m toggles read, s toggles star. q quits. R reloads local app data in the list.
 - The current list stays stable as flags change. Reapply the filter to prune it.
-- NetNewsWire handles iCloud sync. The reader uses a private local store. R does not force iCloud.
+- NetNewsWire handles iCloud sync. The reader uses a private local store. R does not force iCloud. While both apps are open, nnw reloads the local list every 15 minutes, including in read-only mode. A manual reload resets the timer. No timer runs in demo or offline mode.
 - Live changes are real. --read-only --check tests loading and opening without writes.
 
 Split reader

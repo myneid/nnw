@@ -78,7 +78,19 @@ struct Kitty {
     let mux=ProcessInfo.processInfo.environment["TMUX"] != nil
     let virtual = !CommandLine.arguments.contains("--direct-kitty")
     static let marks = "305 30d 30e 310 312 33d 33e 33f 346 34a 34b 34c 350 351 352 357 35b 363 364 365 366 367 368 369 36a 36b 36c 36d 36e 36f 483 484 485 486 487 592 593 594 595 597 598 599 59c 59d 59e 59f 5a0 5a1 5a8 5a9 5ab 5ac 5af 5c4 610 611 612 613 614 615 616 617 657 658 659 65a 65b 65d 65e 6d6 6d7 6d8 6d9 6da 6db 6dc 6df 6e0 6e1 6e2 6e4 6e7 6e8 6eb 6ec 730 732 733 735 736 73a 73d 73f 740 741 743 745 747 749 74a".split(separator:" ").map{ UnicodeScalar(Int($0,radix:16)!)! }
-    var shown=false
+    struct Placement {
+        let photo: Photo
+        let x, y, cols, rows: Int
+        init(_ photo:Photo,_ x:Int,_ y:Int,_ cols:Int,_ rows:Int) {
+            self.photo=photo; self.x=x; self.y=y; self.cols=cols; self.rows=rows
+        }
+    }
+    private(set) var shown: Placement?
+    func matches(_ next:Placement?) -> Bool {
+        guard let old=shown, let next else {return shown == nil && next == nil}
+        return old.photo.pixels === next.photo.pixels &&
+            (old.x,old.y,old.cols,old.rows) == (next.x,next.y,next.cols,next.rows)
+    }
     func emit(_ data:String){FileHandle.standardOutput.write(Data(data.utf8))}
     func packet(_ s:String){
         let esc="\u{1b}",end=esc+"\\"
@@ -86,11 +98,13 @@ struct Kitty {
         emit(mux ? esc+"Ptmux;"+msg.replacingOccurrences(of:esc,with:esc+esc)+end : msg)
     }
     mutating func clear(){
-        if shown {packet("a=d,d=I,i=\(id),q=2;");shown=false}
+        if shown != nil {packet("a=d,d=I,i=\(id),q=2;");shown=nil}
     }
-    mutating func display(_ photo:Photo,_ x:Int,_ y:Int,_ cols:Int,_ rows:Int){
+    mutating func display(_ next:Placement?, repaint:Bool){
+        guard let next, shown == nil || (virtual && repaint) else {return}
+        let (x,y,cols,rows)=(next.x,next.y,next.cols,next.rows)
         emit("\u{1b}7\u{1b}[\(y+1);\(x+1)H")
-        var data=photo.encoded[...],first=true
+        var data=shown == nil ? next.photo.encoded[...] : ""[...],first=true
         while !data.isEmpty {
             let chunk=data.prefix(4096)
             data=data.dropFirst(chunk.count)
@@ -110,7 +124,7 @@ struct Kitty {
             }
             emit(cells+"\u{1b}[39m")
         }
-        emit("\u{1b}8");shown=true
+        emit("\u{1b}8");shown=next
     }
 }
 
