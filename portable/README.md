@@ -15,7 +15,7 @@ A second executable, not a replacement for the Swift app. Go 1.23+, no downloade
     ./nnw-portable
     ./nnw-portable --offline --list
 
-Repeat --add for additional subscriptions. Local RSS 2.0/Atom retains previously downloaded entries; read/star state is private. HTTPS publisher requests use public IPv4 only. Basic HTML-to-text conversion. No automatic pruning, full web reader or web-page image fallback yet.
+Repeat --add for additional subscriptions. Local RSS 2.0/Atom retains previously downloaded entries; read/star state is private. HTTPS publisher requests use public IPv4 only. Basic HTML-to-text conversion. No automatic pruning or full web reader yet. With images enabled, the NetNewsWire bridge tries HTTPS feed metadata and then the publisher’s article metadata if the preview lacks an image. Use --no-images to skip these lookups.
 
 ## Controls and data
 
@@ -75,3 +75,5 @@ Import does not contact publishers. It flattens folders, skips non-HTTPS URLs an
 ## Packaging
 
 Run sh package.sh to build four archives in dist/packages with SHA256SUMS. Verify with sha256sum -c SHA256SUMS or shasum -a 256 -c SHA256SUMS alongside all four archives. Mac builds are not notarized. CI runs tests on macOS and Linux; pushing a portable-v* tag creates a draft for review, not a public release.
+
+NetNewsWire and SSH readers warm the next two and previous article in the current filtered list. Background previews do not change flags or look up publisher images. The selected image loads separately. Offline mode skips preloading.

@@ -90,17 +90,8 @@ func preview(a Article, skipImages bool) (Article, error) {
 	if m := img.FindStringSubmatch(parts[2]); a.Image == "" && len(m) > 1 {
 		a.Image = resolve(a.URL, m[1])
 	}
-	if !skipImages && a.Image == "" && strings.HasPrefix(a.Feed, "http") {
-		u := strings.Replace(a.Feed, "http://feeds.feedburner.com/", "https://feeds.feedburner.com/", 1)
-		if b, e := fetch(u, 12<<20); e == nil {
-			rows, _ := parseFeed(u, b)
-			for _, r := range rows {
-				if r.ID == a.ID || r.URL != "" && r.URL == a.URL {
-					a.Image = r.Image
-					break
-				}
-			}
-		}
+	if !skipImages && a.Image == "" {
+		a.Image = discoverImage(a, fetch)
 	}
 	return a, nil
 }
