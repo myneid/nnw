@@ -83,13 +83,16 @@ func stty(args ...string) string {
 	return strings.TrimSpace(string(b))
 }
 func picture(a Article, width, capacity int) ([]byte, int, int) {
+	return renderPicture(a, width, capacity, true)
+}
+func renderPicture(a Article, width, capacity int, download bool) ([]byte, int, int) {
 	path := filepath.Join(dir, "images", hash(a.Image)+".png")
 	b, e := os.ReadFile(path)
 	if e != nil || a.Image == "" {
 		if cached := swiftImage(a); len(cached) > 0 {
 			b = cached
 		} else {
-			if offline || a.Image == "" {
+			if !download || offline || a.Image == "" {
 				return nil, 0, 0
 			}
 			data, e := fetch(a.Image, 6<<20)
@@ -173,6 +176,7 @@ func (s *State) ui(note string) error {
 	query, feed := "", ""
 	var title, photo layer
 	attempted := map[string]bool{}
+	warm := newWarmer()
 	imageRows := 0
 	auto := true
 	defer func() { fmt.Print(title.clear(), photo.clear()) }()
@@ -217,24 +221,9 @@ func (s *State) ui(note string) error {
 		if len(rows) > 0 {
 			i = rows[pos]
 			a := &s.Items[i]
-			needsImage := kitty && !noImages && a.Image == "" && !attempted[a.key()] && (backend == "remote" || backend == "netnewswire") && len(swiftImage(*a)) == 0
-			if auto && !offline && (a.Body == "" || needsImage) && (backend == "remote" || backend == "netnewswire") {
-				if kitty && !noImages {
-					attempted[a.key()] = true
-				}
-				fmt.Print("\033[1;1HLoading preview…")
-				if v, e := exchange(Request{Device: s.Device, Preview: a, NoImages: noImages || !kitty}); e == nil && len(v.Items) == 1 && v.Items[0].key() == a.key() {
-					b := v.Items[0]
-					a.URL = b.URL
-					a.Body = b.Body
-					a.Image = b.Image
-					if e = save(stateFile, s); e != nil {
-						return e
-					}
-				} else {
-					note = "Preview unavailable"
-				}
-			}
+			warm.schedule(s, rows, pos)
+			id := previewID(*a)
+			waiting := !offline && bridgeMode() && a.Body == "" && !warm.failed[id]
 			if auto && !strings.Contains(a.Body, "(No article text in feed.)") && !readOnly && !a.Seen && a.Body != "" && filter != viewUnread {
 				if e := s.change(i, "read"); e != nil {
 					return e
@@ -243,12 +232,18 @@ func (s *State) ui(note string) error {
 					return e
 				}
 			}
-			auto = false
+			auto = auto && waiting
 			if left > 0 {
 				s.sidebar(at, rows, pos, left, h, filter, feed, query)
 			}
 			x, width := articleColumn(w, left)
-			lines, titleN := articleLines(*a, width)
+			display := *a
+			if waiting {
+				display.Body = "Loading preview…"
+			} else if warm.failed[id] && a.Body == "" {
+				display.Body = "Preview unavailable · i retry"
+			}
+			lines, titleN := articleLines(display, width)
 			y := 2
 			capacity := h - 3
 			imageRows = 0
@@ -264,11 +259,16 @@ func (s *State) ui(note string) error {
 						imageRows += n
 					}
 				}
-				if (a.Image != "" || backend == "netnewswire" && a.URL != "") && capacity-titleN >= 9 {
-					n := photo.show(&buf, fmt.Sprintf("%d:%d:%d:%s:%s", w, h, y+titleN, a.Image, a.URL), y+titleN+2, x, width, func() ([]byte, int, int) { return picture(*a, width, capacity-titleN-5) })
+				if !waiting && (a.Image != "" || bridgeMode() && a.URL != "") && capacity-titleN >= 9 {
+					n := photo.show(&buf, fmt.Sprintf("%d:%d:%d:%s:%s", w, h, y+titleN, a.Image, a.URL), y+titleN+2, x, width, func() ([]byte, int, int) { return renderPicture(*a, width, capacity-titleN-5, false) })
 					if n > 0 {
 						showImage = true
 						imageRows += n
+					} else if !attempted[id] && !offline {
+						warm.image(*a)
+						if warm.pictures[id] {
+							attempted[id] = true
+						}
 					}
 				}
 			}
@@ -310,6 +310,14 @@ func (s *State) ui(note string) error {
 		var e error
 		var ok bool
 		select {
+		case result := <-warm.ready:
+			updated := warm.accept(s, result)
+			if updated >= 0 && updated == i {
+				if err := save(stateFile, s); err != nil {
+					return err
+				}
+			}
+			continue
 		case ch, ok = <-keys:
 			if !ok {
 				return nil
@@ -336,7 +344,8 @@ func (s *State) ui(note string) error {
 		case 'i':
 			fmt.Print(photo.clear())
 			if i >= 0 {
-				delete(attempted, s.Items[i].key())
+				delete(attempted, previewID(s.Items[i]))
+				delete(warm.failed, previewID(s.Items[i]))
 			}
 			off = 0
 			auto = true

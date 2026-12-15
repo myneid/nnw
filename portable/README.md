@@ -75,3 +75,5 @@ Import does not contact publishers. It flattens folders, skips non-HTTPS URLs an
 ## Packaging
 
 Run sh package.sh to build four archives in dist/packages with SHA256SUMS. Verify with sha256sum -c SHA256SUMS or shasum -a 256 -c SHA256SUMS alongside all four archives. Mac builds are not notarized. CI runs tests on macOS and Linux; pushing a portable-v* tag creates a draft for review, not a public release.
+
+NetNewsWire and SSH readers warm the next two and previous article in the current filtered list. Background previews do not change flags or look up publisher images. The selected image loads separately. Offline mode skips preloading.

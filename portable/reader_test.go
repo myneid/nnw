@@ -63,7 +63,7 @@ func TestDirectory(t *testing.T) {
 		case "list":
 			return []byte(fmt.Sprintf(`[[],[["F","Feed",[["1","Title",%t,%t,12]]]]]`, read, star)), nil
 		case "preview":
-			return []byte("https://example.test\n\n<p>Body</p>"), nil
+			return []byte("https://example.test\nhttps://example.test/photo.jpg\n<p>Body</p>"), nil
 		case "read":
 			read = true
 		case "star":
