@@ -37,11 +37,11 @@ func localArticle(_ a:Story)throws->Data {
     }
     return data
 }
-func localPhoto(_ url:URL,lookup:Bool)throws->Photo {
+func localPhoto(_ url:URL,lookup:Bool,story:Story)throws->Photo {
     let file=pathFor((lookup ? "page:":"image:")+url.absoluteString,"png")
     if let data=try? Data(contentsOf:file),let image=Photo(data){return image}
     guard !forceOffline else{throw Failure("Image not cached")}
-    let image=try fetchImage(url,lookup:lookup)
+    let image=try fetchImage(url,lookup:lookup,story:story)
     if let data=Data(base64Encoded:image.encoded){try? data.write(to:file,options:.atomic)}
     return image
 }

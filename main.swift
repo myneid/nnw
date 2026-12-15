@@ -191,17 +191,18 @@ func articleData(_ i:Int)throws->Data {
 let downloads=OperationQueue()
 downloads.maxConcurrentOperationCount=2
 final class ImageJob: Operation, @unchecked Sendable {
-    let url:URL, lookup:Bool
+    let url:URL, lookup:Bool, story:Story
     private(set) var result:Photo?
-    init(_ url:URL,_ lookup:Bool){self.url=url;self.lookup=lookup}
+    init(_ url:URL,_ lookup:Bool,_ story:Story){self.story=story;self.url=url;self.lookup=lookup}
     override func main(){
-        if !isCancelled {result=try? localPhoto(url,lookup:lookup)}
+        if !isCancelled {result=try? localPhoto(url,lookup:lookup,story:story)}
     }
 }
 var job:ImageJob?
 func requestPhoto(){
     guard let url=remote,photo==nil,job==nil else{return}
-    let task=ImageJob(url,lookup)
+    guard let i=loaded,stories.indices.contains(i) else{return}
+    let task=ImageJob(url,lookup,stories[i])
     job=task
     downloads.addOperation(task)
 }

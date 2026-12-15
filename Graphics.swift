@@ -67,7 +67,8 @@ func download(_ url:URL)throws ->Data {
     guard p.terminationStatus==0 else{throw Failure("Publisher unavailable · curl "+String(p.terminationStatus))}
     return data
 }
-func fetchImage(_ url:URL,lookup:Bool)throws ->Photo {
+func fetchImage(_ url:URL,lookup:Bool,story:Story)throws ->Photo {
+    if lookup,let image=FeedImages.lookup(story,page:url),let bytes=try? download(image),let photo=Photo(bytes){return photo}
     let source=lookup ? try articleImage(url,String(decoding:try download(url),as:UTF8.self)) : url
     guard let photo=Photo(try download(source)) else{throw Failure("Image unavailable or unsupported")}
     return photo
@@ -164,5 +165,68 @@ extension Photo {
         }
         guard let cg=ctx.makeImage(),let image=Photo(cg) else{return nil}
         return (image,rows)
+    }
+}
+
+// AppleScript omits RSS enclosures even when NetNewsWire displays them.
+final class FeedImages: NSObject, XMLParserDelegate {
+    static let cache:NSCache<NSURL,FeedImages> = {
+        let c=NSCache<NSURL,FeedImages>(); c.countLimit=24; return c
+    }()
+    let created=Date()
+    private(set) var images=[String:URL]()
+    private var depth=0, field="", value="", keys=[String]()
+    private var best:URL?, rank=0
+
+    func parser(_ parser:XMLParser,didStartElement name:String,namespaceURI:String?,qualifiedName:String?,attributes a:[String:String]) {
+        if depth==0 {
+            if name=="item" || name=="entry" {depth=1;keys=[];best=nil;rank=0}
+            return
+        }
+        depth+=1
+        if depth==2 && ["guid","id","link"].contains(name) {
+            field=name;value=""
+            if name=="link", (a["rel"] ?? "alternate")=="alternate", let href=a["href"] {keys.append(href)}
+        }
+        let type=a["type"]?.lowercased() ?? ""
+        let score:Int
+        switch name {
+        case "media:thumbnail": score=1
+        case "media:content" where a["medium"]=="image" || type.hasPrefix("image/"): score=2
+        case "enclosure" where type.hasPrefix("image/"): score=3
+        case "link" where a["rel"]=="enclosure" && type.hasPrefix("image/"): score=3
+        default:return
+        }
+        guard score>rank,let raw=a["url"] ?? a["href"],let url=URL(string:raw),
+              url.scheme?.lowercased()=="https",url.host != nil,url.user==nil,url.password==nil else{return}
+        best=url;rank=score
+    }
+    func parser(_ parser:XMLParser,foundCharacters s:String){if !field.isEmpty {value+=s}}
+    func parser(_ parser:XMLParser,foundCDATA data:Data){if !field.isEmpty {value+=String(decoding:data,as:UTF8.self)}}
+    func parser(_ parser:XMLParser,didEndElement name:String,namespaceURI:String?,qualifiedName:String?) {
+        guard depth>0 else{return}
+        if depth==2 && name==field {keys.append(value.trimmingCharacters(in:.whitespacesAndNewlines));field=""}
+        depth-=1
+        if depth==0,let best {for key in keys where !key.isEmpty {images[key]=best}}
+    }
+    static func lookup(_ story:Story,page:URL,load:(URL)throws->Data=download)->URL? {
+        guard var parts=URLComponents(string:story.feed),parts.user==nil,parts.password==nil else{return nil}
+        if parts.scheme=="http" && parts.host=="feeds.feedburner.com" {parts.scheme="https"}
+        guard parts.scheme=="https",let url=parts.url else{return nil}
+        let key=url as NSURL
+        let index:FeedImages
+        if let old=cache.object(forKey:key),Date().timeIntervalSince(old.created)<900 {index=old}
+        else {
+            index=FeedImages()
+            guard let data=try? load(url) else{return nil}
+            do {
+                let parser=XMLParser(data:data)
+                parser.shouldResolveExternalEntities=false
+                parser.delegate=index
+                if !parser.parse(){index.images.removeAll()}
+            }
+            cache.setObject(index,forKey:key)
+        }
+        return index.images[story.id] ?? index.images[page.absoluteString]
     }
 }
