@@ -187,6 +187,15 @@ func (s *State) ui(note string) error {
 		at(1, 1, "\033[1;36m"+clip(fmt.Sprintf("nnw • %s  %s  %d/%d  queued %d  %s", backend, []string{"All", "Unread", "Starred"}[filter], min(pos+1, len(rows)), len(rows), len(s.Pending), query), w)+"\033[0m")
 		i := -1
 		key := ""
+		if len(s.Items) == 0 && backend == "local" {
+			at(3, 3, "Welcome to nnw")
+			at(5, 3, clip("F   Manage feeds", w-3))
+			at(6, 3, clip("    a   Add RSS or Atom", w-3))
+			at(7, 3, clip("    i   Import an OPML file", w-3))
+			at(9, 3, clip("r   Refresh after adding feeds", w-3))
+		} else if len(rows) == 0 {
+			at(3, 2, "No matching headlines")
+		}
 		if len(rows) > 0 {
 			i = rows[pos]
 			a := &s.Items[i]
@@ -258,7 +267,7 @@ func (s *State) ui(note string) error {
 		}
 		last = key
 		at(h-1, 1, "\033[33m"+clip(note, w)+"\033[0m")
-		at(h, 1, clip("j/k select  space/b scroll  m read  s star  f filter  Tab feed  / search  r sync  q quit", w))
+		at(h, 1, clip("F feeds  j/k select  space/b scroll  m read  s star  f filter  Tab feed  / search  r sync  q quit", w))
 		fmt.Print(buf.String())
 		var ch byte
 		var e error
@@ -287,6 +296,19 @@ func (s *State) ui(note string) error {
 		}
 		note = ""
 		switch ch {
+		case 'F':
+			if backend != "local" {
+				note = "Manage feeds on the upstream service"
+				continue
+			}
+			if last != "" {
+				fmt.Print("\033_Ga=d,d=I,i=71234,q=2\033\\")
+				last = ""
+			}
+			note, e = s.manager(input, h, w)
+			if e != nil {
+				return e
+			}
 		case 'q', 3:
 			if !offline && !readOnly && len(s.Pending) > 0 {
 				if e = s.refresh(); e != nil {
