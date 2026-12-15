@@ -15,7 +15,7 @@ A second executable, not a replacement for the Swift app. Go 1.23+, no downloade
     ./nnw-portable
     ./nnw-portable --offline --list
 
-Repeat --add for additional subscriptions. Local RSS 2.0/Atom retains previously downloaded entries; read/star state is private. HTTPS publisher requests use public IPv4 only. Basic HTML-to-text conversion. No automatic pruning, full web reader or web-page image fallback yet.
+Repeat --add for additional subscriptions. Local RSS 2.0/Atom retains previously downloaded entries; read/star state is private. HTTPS publisher requests use public IPv4 only. Basic HTML-to-text conversion. No automatic pruning or full web reader yet. With images enabled, the NetNewsWire bridge tries HTTPS feed metadata and then the publisher’s article metadata if the preview lacks an image. Use --no-images to skip these lookups.
 
 ## Controls and data
 
