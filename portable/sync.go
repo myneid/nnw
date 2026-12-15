@@ -19,13 +19,24 @@ import (
 //go:embed bridge.applescript
 var script string
 var call = func(args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	return runBridge(context.Background(), args...)
+}
+
+func runBridge(parent context.Context, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(parent, 25*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "/usr/bin/osascript", append([]string{"-"}, args...)...)
 	cmd.Stdin = strings.NewReader(script)
 	b, e := cmd.Output()
 	if e != nil {
-		return nil, fmt.Errorf("NetNewsWire bridge: %w (check app and Automation access)", e)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		var exit *exec.ExitError
+		if errors.As(e, &exit) && len(exit.Stderr) > 0 {
+			return nil, fmt.Errorf("NetNewsWire bridge: %s", clean(strings.TrimSpace(string(exit.Stderr))))
+		}
+		return nil, fmt.Errorf("NetNewsWire bridge: %w", e)
 	}
 	return b, nil
 }
@@ -99,6 +110,9 @@ func preview(a Article, skipImages bool) (Article, error) {
 var deviceRE = regexp.MustCompile("^[a-f0-9]{32}$")
 
 func applyQueue(v *Snapshot, r Request) error {
+	return applyWith(v, r, call)
+}
+func applyWith(v *Snapshot, r Request, invoke func(...string) ([]byte, error)) error {
 	if !deviceRE.MatchString(r.Device) {
 		return errors.New("invalid device")
 	}
@@ -116,7 +130,7 @@ func applyQueue(v *Snapshot, r Request) error {
 		if e := c.apply(&a); e != nil {
 			return e
 		}
-		b, e := call(c.Op, c.Feed, c.ID, c.Title)
+		b, e := invoke(c.Op, c.Feed, c.ID, c.Title)
 		if e != nil {
 			return e
 		}
@@ -135,6 +149,9 @@ func applyQueue(v *Snapshot, r Request) error {
 	return nil
 }
 func macSync(r Request) (Snapshot, error) {
+	return macExchange(r, call, true)
+}
+func macExchange(r Request, invoke func(...string) ([]byte, error), list bool) (Snapshot, error) {
 	var v Snapshot
 	if r.Preview != nil {
 		a, e := preview(*r.Preview, r.NoImages)
@@ -151,12 +168,15 @@ func macSync(r Request) (Snapshot, error) {
 	if e = load(path, &v.Ack); e != nil && !os.IsNotExist(e) {
 		return v, e
 	}
-	err := applyQueue(&v, r)
+	err := applyWith(&v, r, invoke)
 	if e = save(path, v.Ack); e != nil {
 		return v, e
 	}
 	if err != nil {
 		return v, err
+	}
+	if !list {
+		return v, nil
 	}
 	v.Items, e = macList()
 	return v, e
@@ -265,9 +285,54 @@ func (s *State) refresh() error {
 	if !readOnly {
 		r.Changes = s.Pending
 	}
+	if backend == "netnewswire" {
+		return s.syncMac(false)
+	}
 	v, e := exchange(r)
 	if e != nil {
 		return e
+	}
+	return s.merge(v)
+}
+
+// On quit, acknowledge only confirmed changes. Never reload the entire catalog.
+func (s *State) syncMac(quit bool) error {
+	r := Request{Device: s.Device}
+	if !readOnly {
+		r.Changes = s.Pending
+	}
+	ctx := context.Background()
+	if quit {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 750*time.Millisecond)
+		defer cancel()
+	}
+	links := map[string]string{}
+	for _, a := range s.Items {
+		if strings.HasPrefix(a.URL, "https://") {
+			links[a.key()+"\x00"+a.Title] = a.URL
+		}
+	}
+	invoke := func(args ...string) ([]byte, error) {
+		if args[0] == "read" {
+			a := Article{Feed: args[1], ID: args[2]}
+			if link := links[a.key()+"\x00"+args[3]]; link != "" {
+				args = append(args, link)
+			}
+		}
+		return runBridge(ctx, args...)
+	}
+	v, err := macExchange(r, invoke, !quit)
+	if quit || err != nil {
+		if ack := v.Ack[s.Device]; ack <= s.Seq {
+			for len(s.Pending) > 0 && s.Pending[0].Seq <= ack {
+				s.Pending = s.Pending[1:]
+			}
+		}
+		if quit && errors.Is(err, context.DeadlineExceeded) {
+			return nil
+		}
+		return err
 	}
 	return s.merge(v)
 }

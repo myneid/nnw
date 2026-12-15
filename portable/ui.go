@@ -375,6 +375,16 @@ func (s *State) ui(note string) error {
 			}
 		case 'q', 3:
 			if !offline && !readOnly && len(s.Pending) > 0 {
+				if backend == "netnewswire" {
+					err := s.syncMac(true)
+					if e = save(stateFile, s); e != nil {
+						return e
+					}
+					if err != nil {
+						return fmt.Errorf("saved pending changes: %w", err)
+					}
+					return nil
+				}
 				if e = s.refresh(); e != nil {
 					return fmt.Errorf("saved pending changes: %w", e)
 				}
