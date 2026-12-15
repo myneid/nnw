@@ -38,3 +38,7 @@ Offline reading
 - ~/Library/Application Support/nnw stores metadata, article data, images and pending-v1.json privately on disk. No automatic removal. Keep the queue intact. The original ~/Library/Caches/nnw headline file is used only as a migration fallback.
 
 Refresh: r requests NetNewsWire’s Refresh menu command (opens it hidden if needed), then reloads the list. Requires macOS Accessibility permission. R only reloads from the running app and retries pending flags. --offline blocks both. Slow feeds may arrive later; use R again.
+
+## Portable reader (experimental)
+
+See [portable/README.md](portable/README.md) for the separate Go reader, Linux builds, standalone feeds, Mac bridge and offline directory exchange. The Swift install is unchanged.
