@@ -3,7 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
-	"encoding/base64"
+
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -82,56 +82,44 @@ func stty(args ...string) string {
 	b, _ := c.Output()
 	return strings.TrimSpace(string(b))
 }
-func picture(a Article, width, capacity int) (string, int, int) {
-	if !kitty || noImages || a.Image == "" {
-		return "", 0, 0
-	}
+func picture(a Article, width, capacity int) ([]byte, int, int) {
 	path := filepath.Join(dir, "images", hash(a.Image)+".png")
 	b, e := os.ReadFile(path)
-	if e != nil {
-		if offline {
-			return "", 0, 0
+	if e != nil || a.Image == "" {
+		if cached := swiftImage(a); len(cached) > 0 {
+			b = cached
+		} else {
+			if offline || a.Image == "" {
+				return nil, 0, 0
+			}
+			data, e := fetch(a.Image, 6<<20)
+			if e != nil {
+				return nil, 0, 0
+			}
+			cfg, _, e := image.DecodeConfig(bytes.NewReader(data))
+			if e != nil || cfg.Width < 2 || cfg.Height < 2 || cfg.Width > 8192 || cfg.Height > 8192 || cfg.Width*cfg.Height > 16000000 {
+				return nil, 0, 0
+			}
+			src, _, e := image.Decode(bytes.NewReader(data))
+			if e != nil {
+				return nil, 0, 0
+			}
+			var buf bytes.Buffer
+			if png.Encode(&buf, src) != nil {
+				return nil, 0, 0
+			}
+			b = buf.Bytes()
+			_ = write(path, b)
 		}
-		data, e := fetch(a.Image, 6<<20)
-		if e != nil {
-			return "", 0, 0
-		}
-		cfg, _, e := image.DecodeConfig(bytes.NewReader(data))
-		if e != nil || cfg.Width < 2 || cfg.Height < 2 || cfg.Width > 8192 || cfg.Height > 8192 || cfg.Width*cfg.Height > 16000000 {
-			return "", 0, 0
-		}
-		src, _, e := image.Decode(bytes.NewReader(data))
-		if e != nil {
-			return "", 0, 0
-		}
-		var buf bytes.Buffer
-		if png.Encode(&buf, src) != nil {
-			return "", 0, 0
-		}
-		b = buf.Bytes()
-		_ = write(path, b)
 	}
-	data := base64.StdEncoding.EncodeToString(b)
-	var out strings.Builder
 	cfg, err := png.DecodeConfig(bytes.NewReader(b))
 	if err != nil || cfg.Height < 1 || cfg.Width < 1 {
-		return "", 0, 0
+		return nil, 0, 0
 	}
 	aspect := float64(cfg.Width) / float64(cfg.Height)
 	rows := min(capacity, max(1, int(float64(width)/(2*aspect)+0.5)))
 	cols := min(width, max(1, int(2*float64(rows)*aspect+0.5)))
-	opt := fmt.Sprintf("a=T,f=100,i=71234,c=%d,r=%d,C=1,q=2,", cols, rows)
-	for len(data) > 0 {
-		n := min(4096, len(data))
-		m := 0
-		if n < len(data) {
-			m = 1
-		}
-		fmt.Fprintf(&out, "\033_G%sm=%d;%s\033\\", opt, m, data[:n])
-		data = data[n:]
-		opt = ""
-	}
-	return out.String(), cols, rows
+	return b, cols, rows
 }
 
 type keyStream chan byte
@@ -183,14 +171,11 @@ func (s *State) ui(note string) error {
 	input := bufio.NewReader(keyStream(keys))
 	pos, off, filter := 0, 0, 0
 	query, feed := "", ""
-	last := ""
+	var title, photo layer
+	attempted := map[string]bool{}
 	imageRows := 0
 	auto := true
-	defer func() {
-		if last != "" {
-			fmt.Print("\033_Ga=d,d=I,i=71234,q=2\033\\")
-		}
-	}()
+	defer func() { fmt.Print(title.clear(), photo.clear()) }()
 	for {
 		h, w := 24, 80
 		fmt.Sscan(stty("size"), &h, &w)
@@ -217,7 +202,7 @@ func (s *State) ui(note string) error {
 			center(at, 1, 1, w, muted, fmt.Sprintf("%s  ·  %d / %d", backend, pos+1, len(rows)))
 		}
 		i := -1
-		key := ""
+		showTitle, showImage := false, false
 		if len(s.Items) == 0 && backend == "local" {
 			at(3, 3, "Welcome to nnw")
 			at(5, 3, clip("F   Manage feeds", w-3))
@@ -230,7 +215,11 @@ func (s *State) ui(note string) error {
 		if len(rows) > 0 {
 			i = rows[pos]
 			a := &s.Items[i]
-			if auto && !offline && a.Body == "" && (backend == "remote" || backend == "netnewswire") {
+			needsImage := kitty && !noImages && a.Image == "" && !attempted[a.key()] && (backend == "remote" || backend == "netnewswire") && len(swiftImage(*a)) == 0
+			if auto && !offline && (a.Body == "" || needsImage) && (backend == "remote" || backend == "netnewswire") {
+				if kitty && !noImages {
+					attempted[a.key()] = true
+				}
 				fmt.Print("\033[1;1HLoading preview…")
 				if v, e := exchange(Request{Device: s.Device, Preview: a, NoImages: noImages || !kitty}); e == nil && len(v.Items) == 1 && v.Items[0].key() == a.key() {
 					b := v.Items[0]
@@ -260,18 +249,24 @@ func (s *State) ui(note string) error {
 			lines, titleN := articleLines(*a, width)
 			y := 2
 			capacity := h - 3
-			if off == 0 && kitty && !noImages && a.Image != "" && capacity-titleN >= 9 {
-				key = fmt.Sprintf("%d:%d:%d:%s", w, h, titleN, a.Image)
-				if key != last {
-					pic, cols, n := picture(*a, width, capacity-titleN-5)
-					if pic == "" {
-						key = ""
-					} else {
-						if last != "" {
-							buf.WriteString("\033_Ga=d,d=I,i=71234,q=2\033\\")
-						}
-						imageRows = n
-						at(y+titleN+2, x+(width-cols)/2, pic)
+			imageRows = 0
+			if off == 0 && kitty && !noImages {
+				if !*plainTitle && width >= 38 && capacity >= 14 {
+					n := title.show(&buf, fmt.Sprintf("%d:%s", w, a.Title), y, x, width, func() ([]byte, int, int) { return headline(a.Title, width) })
+					if n > 0 {
+						showTitle = true
+						lines = lines[titleN:]
+						titleN = 0
+						y += n
+						capacity -= n
+						imageRows += n
+					}
+				}
+				if (a.Image != "" || backend == "netnewswire" && a.URL != "") && capacity-titleN >= 9 {
+					n := photo.show(&buf, fmt.Sprintf("%d:%d:%d:%s:%s", w, h, y+titleN, a.Image, a.URL), y+titleN+2, x, width, func() ([]byte, int, int) { return picture(*a, width, capacity-titleN-5) })
+					if n > 0 {
+						showImage = true
+						imageRows += n
 					}
 				}
 			}
@@ -281,8 +276,8 @@ func (s *State) ui(note string) error {
 			}
 			off = min(off, maxOff)
 			for j := off; j < len(lines) && y < h-1; j++ {
-				if j == titleN+2 && key != "" {
-					y += imageRows
+				if j == titleN+2 && showImage {
+					y += photo.rows
 				}
 				if y >= h-1 {
 					break
@@ -300,10 +295,12 @@ func (s *State) ui(note string) error {
 				y++
 			}
 		}
-		if last != "" && key == "" {
-			buf.WriteString("\033_Ga=d,d=I,i=71234,q=2\033\\")
+		if !showTitle {
+			buf.WriteString(title.clear())
 		}
-		last = key
+		if !showImage {
+			buf.WriteString(photo.clear())
+		}
 		at(h-1, 1, "\033[33m"+clip(note, w)+"\033[0m")
 		at(h, 1, muted+clip("F feeds  j/k select  space/b scroll  m read  s star  f filter  Tab feed  / search  r sync  q quit", w)+reset)
 		fmt.Print(buf.String())
@@ -334,15 +331,22 @@ func (s *State) ui(note string) error {
 		}
 		note = ""
 		switch ch {
+		case 'i':
+			fmt.Print(photo.clear())
+			if i >= 0 {
+				delete(attempted, s.Items[i].key())
+			}
+			off = 0
+			auto = true
+		case 'v':
+			kitty = !kitty
+			off = 0
 		case 'F':
 			if backend != "local" {
 				note = "Manage feeds on the upstream service"
 				continue
 			}
-			if last != "" {
-				fmt.Print("\033_Ga=d,d=I,i=71234,q=2\033\\")
-				last = ""
-			}
+			fmt.Print(title.clear(), photo.clear())
 			note, e = s.manager(input, h, w)
 			if e != nil {
 				return e
@@ -365,7 +369,7 @@ func (s *State) ui(note string) error {
 			auto = true
 		case ' ':
 			advance := h - 6
-			if last != "" {
+			if imageRows > 0 {
 				advance = max(1, advance-imageRows)
 			}
 			off += advance
