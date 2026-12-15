@@ -92,7 +92,7 @@ func (s *State) sidebar(at painter, rows []int, pos, left, h, filter int, feed, 
 	}
 	badge := fmt.Sprintf("%d articles · %d unread", len(rows), unread)
 	if filter == viewUnread {
-		badge = fmt.Sprintf("%d unread", len(rows))
+		badge = fmt.Sprintf("%d unread", unread)
 	}
 	if filter == viewRead {
 		badge = fmt.Sprintf("%d read", len(rows))

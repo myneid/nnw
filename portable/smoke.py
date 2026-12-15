@@ -52,10 +52,44 @@ if not pid:
     fcntl.ioctl(1,termios.TIOCSWINSZ,struct.pack('HHHH',32,100,0,0))
     os.execv(args[0],args+['--offline'])
 wait(b'All Articles')
-for key,label in [(b'2',b'Beta'),(b'm',b'No matching headlines'),(b'3',b'2 read'),(b'4',b'Beta'),(b's',b'No matching headlines'),(b'1',b'Alpha')]:
+for key,label in [(b'2',b'0 unread'),(b'm',b'1 unread'),(b'm',b'0 unread'),(b'2',b'No matching headlines'),(b'3',b'2 read'),(b'4',b'Beta'),(b's',b'No matching headlines'),(b'1',b'Alpha')]:
     os.write(fd,key)
     wait(label)
 os.write(fd,b'q')
 wait(b"\033[?1049l")
 assert os.waitpid(pid,0)[1]==0
 print("All, unread, read and starred views OK")
+
+# Simulate the Mac queue without touching NetNewsWire. The first row is already read.
+path=os.path.join(root,'state.json')
+with open(path) as f:
+    state=json.load(f)
+state['Origin']='netnewswire||'
+import copy
+for n in range(3):
+    item=copy.deepcopy(state['Items'][0])
+    item.update(ID=str(n),Title='Story '+str(n),Seen=False,Body='Content '+str(n))
+    state['Items'].append(item)
+with open(path,'w') as f:
+    json.dump(state,f)
+def unread_run(extra,steps):
+    global fd
+    pid,fd=pty.fork()
+    if not pid:
+        fcntl.ioctl(1,termios.TIOCSWINSZ,struct.pack('HHHH',32,100,0,0))
+        os.execv(args[0],args+['--backend','netnewswire','--offline']+extra)
+    wait(b'All Articles')
+    for key,expect in steps:
+        os.write(fd,key)
+        wait(expect)
+    os.write(fd,b'q')
+    wait(b"\033[?1049l")
+    assert os.waitpid(pid,0)[1]==0
+    with open(path) as f:
+        return json.load(f)
+state=unread_run(['--read-only'],[(b'2',b'Content 0'),(b'j',b'Content 1')])
+assert not state['Pending']
+state=unread_run([],[(b'2',b'Content 0'),(b'j',b'Content 1'),(b'k',b'Content 0')])
+assert [x['Seen'] for x in state['Items'][-3:]]==[True,True,False]
+assert [(x['ID'],x['Op']) for x in state['Pending']]==[('0','read'),('1','read')]
+print('Unread navigation, read-only and exact Mac read queue OK')

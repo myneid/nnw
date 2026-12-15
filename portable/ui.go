@@ -174,6 +174,14 @@ func (s *State) ui(note string) error {
 	input := bufio.NewReader(keyStream(keys))
 	pos, off, filter := 0, 0, 0
 	query, feed := "", ""
+	// Keep stories opened in this Unread session navigable until the view changes.
+	opened := map[string]bool{}
+	visibleInView := func(a Article) bool {
+		if filter == viewUnread && a.Seen && opened[previewID(a)] {
+			a.Seen = false
+		}
+		return matches(a, filter, feed, query)
+	}
 	var title, photo layer
 	attempted := map[string]bool{}
 	warm := newWarmer()
@@ -191,7 +199,7 @@ func (s *State) ui(note string) error {
 		}
 		var rows []int
 		for i, a := range s.Items {
-			if !matches(a, filter, feed, query) {
+			if !visibleInView(a) {
 				continue
 			}
 			rows = append(rows, i)
@@ -224,7 +232,10 @@ func (s *State) ui(note string) error {
 			warm.schedule(s, rows, pos)
 			id := previewID(*a)
 			waiting := !offline && bridgeMode() && a.Body == "" && !warm.failed[id]
-			if auto && !strings.Contains(a.Body, "(No article text in feed.)") && !readOnly && !a.Seen && a.Body != "" && filter != viewUnread {
+			if auto && !strings.Contains(a.Body, "(No article text in feed.)") && !readOnly && !a.Seen && strings.TrimSpace(a.Body) != "" {
+				if filter == viewUnread {
+					opened[id] = true
+				}
 				if e := s.change(i, "read"); e != nil {
 					return e
 				}
@@ -387,6 +398,7 @@ func (s *State) ui(note string) error {
 		case 'b':
 			off = max(0, off-h+6)
 		case 'f', '1', '2', '3', '4', 'a', 'u', 'd', '*':
+			clear(opened)
 			filter = chooseView(ch, filter)
 			if ch == '1' || ch == 'a' {
 				feed = ""
@@ -396,6 +408,7 @@ func (s *State) ui(note string) error {
 			off = 0
 			auto = true
 		case 9:
+			clear(opened)
 			if feed == "" && i >= 0 {
 				feed = s.Items[i].Feed
 			} else {
@@ -405,6 +418,7 @@ func (s *State) ui(note string) error {
 			off = 0
 			auto = true
 		case '/':
+			clear(opened)
 			query = ""
 			for {
 				fmt.Printf("\033[%d;1H\033[K/%s", h, clip(query, w-2))
@@ -442,13 +456,17 @@ func (s *State) ui(note string) error {
 					op = "unstar"
 				}
 			}
+			if filter == viewUnread && ch == 'm' {
+				opened[previewID(s.Items[i])] = true
+				auto = false
+			}
 			if e = s.change(i, op); e != nil {
 				return e
 			}
 			if e = save(stateFile, s); e != nil {
 				return e
 			}
-			if !matches(s.Items[i], filter, feed, query) {
+			if !visibleInView(s.Items[i]) {
 				off = 0
 				auto = true
 			}
@@ -468,7 +486,7 @@ func (s *State) ui(note string) error {
 				note = "Synced " + time.Now().Format("15:04")
 				visible := 0
 				for _, a := range s.Items {
-					if !matches(a, filter, feed, query) {
+					if !visibleInView(a) {
 						continue
 					}
 					if a.key() == active {
