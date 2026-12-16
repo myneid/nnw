@@ -32,7 +32,7 @@ func TestSelection(t *testing.T) {
 		if x == 1 && v == selected+strings.Repeat(" ", 38)+reset {
 			painted++
 		}
-	}, []int{0}, 0, 38, 32, 0, "", "")
+	}, []int{0}, listWindow{0, 4, 7}, 0, 38, 32, 0, "", "")
 	if painted != 3 {
 		t.Fatalf("highlight rows: %d", painted)
 	}

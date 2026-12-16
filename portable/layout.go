@@ -73,7 +73,7 @@ func center(at painter, y, x, width int, style, text string) {
 	text = fit(text, width)
 	at(y, x+(width-span(text))/2, style+text+reset)
 }
-func (s *State) sidebar(at painter, rows []int, pos, left, h, filter int, feed, query string) {
+func (s *State) sidebar(at painter, rows []int, list listWindow, pos, left, h, filter int, feed, query string) {
 	unread := 0
 	for _, i := range rows {
 		if !s.Items[i].Seen {
@@ -111,12 +111,7 @@ func (s *State) sidebar(at painter, rows []int, pos, left, h, filter int, feed, 
 	for y := 1; y < h; y++ {
 		at(y, left+1, rule+"│"+reset)
 	}
-	step := 3
-	if h >= 28 {
-		step = 4
-	}
-	count := max(1, (h-3)/step)
-	start := max(0, pos-count+1)
+	start, count, step := list.start, list.count, list.step
 	for j := start; j < min(len(rows), start+count); j++ {
 		a := s.Items[rows[j]]
 		y := 3 + (j-start)*step

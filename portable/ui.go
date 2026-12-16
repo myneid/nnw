@@ -145,8 +145,8 @@ func (s *State) ui(note string) error {
 	}
 	stty("raw", "-echo")
 	defer stty(mode)
-	fmt.Print("\033[?1049h\033[?25l")
-	defer fmt.Print("\033[?25h\033[?1049l")
+	fmt.Print("\033[?1049h\033[?25l", mouseOn)
+	defer fmt.Print(mouseOff, "\033[?25h\033[?1049l")
 	raw := bufio.NewReader(os.Stdin)
 	keys := make(chan byte, 128)
 	done := make(chan struct{})
@@ -172,7 +172,9 @@ func (s *State) ui(note string) error {
 		ticks = ticker.C
 	}
 	input := bufio.NewReader(keyStream(keys))
-	pos, off, filter := 0, 0, 0
+	pos, off, filter := 0, 0, viewUnread
+	var list listWindow
+	follow := true
 	query, feed := "", ""
 	// Keep stories opened in this Unread session navigable until the view changes.
 	opened := map[string]bool{}
@@ -205,6 +207,7 @@ func (s *State) ui(note string) error {
 			rows = append(rows, i)
 		}
 		pos = min(max(pos, 0), max(0, len(rows)-1))
+		list.layout(h, len(rows), pos, follow)
 		var buf strings.Builder
 		at := func(y, x int, v string) { fmt.Fprintf(&buf, "\033[%d;%dH%s", y, x, v) }
 		for row := 1; row <= h; row++ {
@@ -245,7 +248,7 @@ func (s *State) ui(note string) error {
 			}
 			auto = auto && waiting
 			if left > 0 {
-				s.sidebar(at, rows, pos, left, h, filter, feed, query)
+				s.sidebar(at, rows, list, pos, left, h, filter, feed, query)
 			}
 			x, width := articleColumn(w, left)
 			display := *a
@@ -348,6 +351,17 @@ func (s *State) ui(note string) error {
 				}
 			case <-time.After(60 * time.Millisecond):
 			}
+			if d == '<' {
+				if m, valid := readMouse(keys); valid {
+					if target, clicked := list.mouse(m, left, w, h, len(rows), &off); clicked {
+						pos, off, auto, follow = target, 0, true, true
+						note = ""
+					} else if m.x <= left && (m.button == 64 || m.button == 65) {
+						follow = false
+					}
+				}
+				continue
+			}
 			ch = map[byte]byte{'A': 'k', 'B': 'j', 'C': ' ', 'D': 'b'}[d]
 		}
 		note = ""
@@ -370,7 +384,9 @@ func (s *State) ui(note string) error {
 				continue
 			}
 			fmt.Print(title.clear(), photo.clear())
+			fmt.Print(mouseOff)
 			note, e = s.manager(input, h, w)
+			fmt.Print(mouseOn)
 			if e != nil {
 				return e
 			}
@@ -393,6 +409,7 @@ func (s *State) ui(note string) error {
 			}
 			return nil
 		case 'j', 'k':
+			follow = true
 			if ch == 'j' {
 				pos++
 			} else {
@@ -409,6 +426,7 @@ func (s *State) ui(note string) error {
 		case 'b':
 			off = max(0, off-h+6)
 		case 'f', '1', '2', '3', '4', 'a', 'u', 'd', '*':
+			follow = true
 			clear(opened)
 			filter = chooseView(ch, filter)
 			if ch == '1' || ch == 'a' {
@@ -419,6 +437,7 @@ func (s *State) ui(note string) error {
 			off = 0
 			auto = true
 		case 9:
+			follow = true
 			clear(opened)
 			if feed == "" && i >= 0 {
 				feed = s.Items[i].Feed
@@ -429,8 +448,10 @@ func (s *State) ui(note string) error {
 			off = 0
 			auto = true
 		case '/':
+			follow = true
 			clear(opened)
 			query = ""
+			fmt.Print(mouseOff)
 			for {
 				fmt.Printf("\033[%d;1H\033[K/%s", h, clip(query, w-2))
 				r, _, err := input.ReadRune()
@@ -452,6 +473,7 @@ func (s *State) ui(note string) error {
 			pos = 0
 			off = 0
 			auto = true
+			fmt.Print(mouseOn)
 		case 'm', 's':
 			if i < 0 || readOnly {
 				note = "Read only"
@@ -478,6 +500,7 @@ func (s *State) ui(note string) error {
 				return e
 			}
 			if !visibleInView(s.Items[i]) {
+				follow = true
 				off = 0
 				auto = true
 			}
