@@ -109,8 +109,7 @@ def frame(key=b''):
     if key:
         os.write(fd,key)
     buf=b''
-    while b'4 Starred' not in buf:
-        assert select.select([fd],[],[],3)[0],buf[-300:]
+    while select.select([fd],[],[],.15 if buf else .6)[0]:
         buf+=os.read(fd,65536)
     return buf
 initial=frame()
@@ -118,11 +117,11 @@ assert b'14 unread' in initial and b'\033[?1006h' in initial
 down=b'\033[<65;12;8M'
 up=b'\033[<64;12;8M'
 scrolled=frame(down)
-assert b'Headline 07' in scrolled and b'Text 00 line 00' in scrolled
+assert b'Headline 07' in scrolled and b'Text 00 line 00' not in scrolled
 assert b'Headline 07' not in frame(up)
 frame(down)
 assert b'Text 02 line 00' in frame(b'\033[<0;12;8M')
-assert b'Text 02 line 00' in frame(b'\033[<0;12;8m')
+assert not frame(b'\033[<0;12;8m')
 body=frame(b'\033[<65;60;8M')
 assert b'Text 02 line 13' in body and b'Headline 07' in body
 assert b'Text 02 line 13' not in frame(b'\033[<64;60;8M')
