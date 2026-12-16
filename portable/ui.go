@@ -357,6 +357,7 @@ func (s *State) ui(note string) error {
 			if i >= 0 {
 				delete(attempted, previewID(s.Items[i]))
 				delete(warm.failed, previewID(s.Items[i]))
+				warm.reformat = previewID(s.Items[i])
 			}
 			off = 0
 			auto = true

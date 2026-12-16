@@ -97,7 +97,8 @@ func (s *State) fresh() error {
 	var snap Snapshot
 	seen := map[string]bool{}
 	for _, x := range page.Items {
-		a := Article{Feed: strconv.FormatInt(x.Feed, 10), Source: names[x.Feed], ID: strconv.FormatInt(x.ID, 10), Title: x.Title, URL: x.URL, Body: plain(x.HTML), Seen: x.Read != 0, Star: x.Saved != 0, When: x.When}
+		a := Article{Feed: strconv.FormatInt(x.Feed, 10), Source: names[x.Feed], ID: strconv.FormatInt(x.ID, 10), Title: x.Title, URL: x.URL, Seen: x.Read != 0, Star: x.Saved != 0, When: x.When}
+		a.setBody(x.HTML)
 		if m := img.FindStringSubmatch(x.HTML); len(m) > 1 {
 			a.Image = resolve(a.URL, m[1])
 		}

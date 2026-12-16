@@ -177,6 +177,10 @@ func articleLines(a Article, width int) ([]string, int) {
 		source = "★ " + source
 	}
 	lines = append(lines, source, strings.Repeat("─", width), "")
+	if a.Format != nil && a.Body != "" {
+		lines = append(lines, a.Format.lines(width)...)
+		return append(lines, wrap(a.URL, width)...), n
+	}
 	for _, p := range strings.Split(first(a.Body, "No cached article text"), "\n") {
 		if strings.TrimSpace(p) == "" {
 			continue

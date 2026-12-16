@@ -9,6 +9,7 @@ type previewResult struct {
 	err     error
 }
 type warmer struct {
+	reformat string
 	ready    chan previewResult
 	loading  map[string]bool
 	failed   map[string]bool
@@ -16,7 +17,7 @@ type warmer struct {
 }
 
 func newWarmer() *warmer {
-	return &warmer{make(chan previewResult, 4), map[string]bool{}, map[string]bool{}, map[string]bool{}}
+	return &warmer{"", make(chan previewResult, 4), map[string]bool{}, map[string]bool{}, map[string]bool{}}
 }
 func previewID(a Article) string { return a.key() + "\x00" + a.Title }
 func bridgeMode() bool           { return backend == "netnewswire" || backend == "remote" }
@@ -31,7 +32,7 @@ func (p *warmer) schedule(s *State, rows []int, pos int) {
 			continue
 		}
 		a := s.Items[rows[j]]
-		if a.Body != "" {
+		if a.Body != "" && !(delta == 0 && backend == "netnewswire" && a.Format == nil && p.reformat == previewID(a)) {
 			continue
 		}
 		k := previewID(a)
@@ -40,6 +41,9 @@ func (p *warmer) schedule(s *State, rows []int, pos int) {
 		}
 		if len(p.loading) >= 2 || delta != 0 && len(p.loading) > 0 {
 			return
+		}
+		if p.reformat == k {
+			p.reformat = ""
 		}
 		p.loading[k] = true
 		req := Request{Device: s.Device, Preview: &a, NoImages: true}
@@ -98,9 +102,10 @@ func (p *warmer) accept(s *State, r previewResult) int {
 			if b.URL == a.URL && b.Image == "" {
 				b.Image = a.Image
 			}
-		} else if b.Body == "" {
+		} else if b.Body == "" || (b.Format == nil && a.Body != "" && a.Format != nil) {
 			b.URL = a.URL
 			b.Body = a.Body
+			b.Format = a.Format
 			if a.Image != "" {
 				b.Image = a.Image
 			}
