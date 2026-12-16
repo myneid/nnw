@@ -175,6 +175,7 @@ func (s *State) ui(note string) error {
 	pos, off, filter := 0, 0, 0
 	query, feed := "", ""
 	var title, photo layer
+	var previous screen
 	attempted := map[string]bool{}
 	warm := newWarmer()
 	imageRows := 0
@@ -198,10 +199,8 @@ func (s *State) ui(note string) error {
 		}
 		pos = min(max(pos, 0), max(0, len(rows)-1))
 		var buf strings.Builder
-		at := func(y, x int, v string) { fmt.Fprintf(&buf, "\033[%d;%dH%s", y, x, v) }
-		for row := 1; row <= h; row++ {
-			at(row, 1, "\033[2K")
-		}
+		current := screen{w, make([]strings.Builder, h)}
+		at := current.at
 		if left == 0 && len(rows) > 0 {
 			center(at, 1, 1, w, muted, fmt.Sprintf("%s  ·  %d / %d", viewNames[filter], pos+1, len(rows)))
 		}
@@ -249,7 +248,7 @@ func (s *State) ui(note string) error {
 			imageRows = 0
 			if off == 0 && kitty && !noImages {
 				if !*plainTitle && width >= 38 && capacity >= 14 {
-					n := title.show(&buf, fmt.Sprintf("%d:%s", w, a.Title), y, x, width, func() ([]byte, int, int) { return headline(a.Title, width) })
+					n := title.show(&buf, at, fmt.Sprintf("%d:%s", w, a.Title), y, x, width, func() ([]byte, int, int) { return headline(a.Title, width) })
 					if n > 0 {
 						showTitle = true
 						lines = lines[titleN:]
@@ -260,7 +259,7 @@ func (s *State) ui(note string) error {
 					}
 				}
 				if !waiting && (a.Image != "" || bridgeMode() && a.URL != "") && capacity-titleN >= 9 {
-					n := photo.show(&buf, fmt.Sprintf("%d:%d:%d:%s:%s", w, h, y+titleN, a.Image, a.URL), y+titleN+2, x, width, func() ([]byte, int, int) { return renderPicture(*a, width, capacity-titleN-5, false) })
+					n := photo.show(&buf, at, fmt.Sprintf("%d:%d:%d:%s:%s", w, h, y+titleN, a.Image, a.URL), y+titleN+2, x, width, func() ([]byte, int, int) { return renderPicture(*a, width, capacity-titleN-5, false) })
 					if n > 0 {
 						showImage = true
 						imageRows += n
@@ -305,7 +304,8 @@ func (s *State) ui(note string) error {
 		}
 		at(h-1, 1, "\033[33m"+clip(note, w)+"\033[0m")
 		at(h, 1, viewBar(filter, w))
-		fmt.Print(buf.String())
+		fmt.Print(current.diff(previous, buf.String()))
+		previous = current
 		var ch byte
 		var e error
 		var ok bool
@@ -358,6 +358,7 @@ func (s *State) ui(note string) error {
 				continue
 			}
 			fmt.Print(title.clear(), photo.clear())
+			previous = screen{}
 			note, e = s.manager(input, h, w)
 			if e != nil {
 				return e
@@ -406,6 +407,7 @@ func (s *State) ui(note string) error {
 			auto = true
 		case '/':
 			query = ""
+			previous.rows[h-1].Reset()
 			for {
 				fmt.Printf("\033[%d;1H\033[K/%s", h, clip(query, w-2))
 				r, _, err := input.ReadRune()
