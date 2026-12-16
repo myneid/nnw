@@ -39,7 +39,7 @@ func (l *layer) clear() string {
 	l.key = ""
 	return packet(fmt.Sprintf("a=d,d=I,i=%d,q=2;", l.id))
 }
-func (l *layer) show(out *strings.Builder, key string, y, x, width int, load func() ([]byte, int, int)) int {
+func (l *layer) show(out *strings.Builder, at painter, key string, y, x, width int, load func() ([]byte, int, int)) int {
 	if l.key != key {
 		out.WriteString(l.clear())
 		b, c, r := load()
@@ -69,16 +69,18 @@ func (l *layer) show(out *strings.Builder, key string, y, x, width int, load fun
 		}
 	}
 	if !*direct {
-		fmt.Fprintf(out, "\033[38;2;%d;%d;%dm", l.id>>16, l.id>>8&255, l.id&255)
+		color := fmt.Sprintf("\033[38;2;%d;%d;%dm", l.id>>16, l.id>>8&255, l.id&255)
 		for i := 0; i < l.rows; i++ {
-			fmt.Fprintf(out, "\033[%d;%dH", y+i, x+(width-l.cols)/2)
+			var row strings.Builder
+			row.WriteString(color)
 			for j := 0; j < l.cols; j++ {
-				out.WriteRune(0x10eeee)
-				out.WriteRune(marks[i])
-				out.WriteRune(marks[j])
+				row.WriteRune(0x10eeee)
+				row.WriteRune(marks[i])
+				row.WriteRune(marks[j])
 			}
+			row.WriteString(reset)
+			at(y+i, x+(width-l.cols)/2, row.String())
 		}
-		out.WriteString(reset)
 	}
 	return l.rows
 }
