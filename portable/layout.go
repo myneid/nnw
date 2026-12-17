@@ -181,8 +181,8 @@ func articleLines(a Article, width int) ([]string, int) {
 		if strings.TrimSpace(p) == "" {
 			continue
 		}
-		lines = append(lines, wrap(p, width)...)
+		lines = append(lines, wrapText(p, width, true)...)
 		lines = append(lines, "")
 	}
-	return append(lines, wrap(a.URL, width)...), n
+	return append(lines, wrapText(a.URL, width, true)...), n
 }
