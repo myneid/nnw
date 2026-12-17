@@ -1,6 +1,8 @@
 # nnw — terminal news reader
 
-Read RSS and Atom on **Linux or macOS** without a cloud account. The experimental portable edition stores articles locally and can optionally sync with NetNewsWire via a Mac. The original Swift reader is still available below.
+Read RSS and Atom on **Linux or macOS** without a cloud account. The experimental portable edition stores articles locally. The original Swift reader is still available below.
+
+nnw was inspired by [NetNewsWire](https://netnewswire.com/), an open-source RSS reader for Mac, iPhone, and iPad. The portable edition can also sync with NetNewsWire through a Mac. [View NetNewsWire’s source on GitHub](https://github.com/Ranchero-Software/NetNewsWire).
 
 ![Portable reader with three sample articles](portable/preview.svg)
 
