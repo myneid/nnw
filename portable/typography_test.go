@@ -30,3 +30,12 @@ func TestTypography(t *testing.T) {
 		}
 	}
 }
+
+func TestStyledURL(t *testing.T) {
+	var a Article
+	a.setBody("<p><strong>https://example.org/abc?xyz=3</strong></p>")
+	lines := a.Format.lines(12)
+	if !strings.HasSuffix(lines[0], "↩") || !strings.HasSuffix(lines[1], "↩") {
+		t.Fatal(lines)
+	}
+}

@@ -200,7 +200,11 @@ func (blocks typography) lines(width int) []string {
 		}
 		i := 0
 		original := []rune(text.String())
-		for _, line := range wrap(text.String(), n) {
+		for _, line := range wrapText(text.String(), n, true) {
+			splitURL := strings.HasSuffix(line, "↩") && i+len([]rune(line)) <= len(original) && original[i+len([]rune(line))-1] != '↩'
+			if splitURL {
+				line = strings.TrimSuffix(line, "↩")
+			}
 			var b strings.Builder
 			b.WriteString(prefix)
 			prefix = strings.Repeat(" ", span(prefix))
@@ -218,6 +222,10 @@ func (blocks typography) lines(width int) []string {
 			}
 			if active != 0 {
 				b.WriteString(reset)
+			}
+			if splitURL {
+				b.WriteString("↩")
+				prefix = ""
 			}
 			out = append(out, b.String())
 			if i < len(styles) && styles[i] == 0 && len(line) > 0 {
