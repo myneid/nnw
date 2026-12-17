@@ -257,22 +257,31 @@ func crop(_ s:String,_ w:Int)->String {
 func draw(_ y:Int,_ s:String,_ c:Int=0,_ x:Int=1,_ maxW:Int?=nil){
     lineUI(Int32(y),Int32(x),crop(s,maxW ?? Int(widthUI())-x-1),Int32(c))
 }
-func wrap(_ text:String,_ width:Int)->[String] {
+func wrap(_ text:String,_ width:Int, markLinks:Bool=false)->[String] {
     var lines=[String]()
     for p in text.components(separatedBy:.newlines) {
         var line=""
+        let initialCount=lines.count
         for word in p.split(whereSeparator:{$0.isWhitespace}) {
             let next=line.isEmpty ? String(word) : line+" "+word
             if crop(next,width)==next {line=next;continue}
             if !line.isEmpty {lines.append(line)}
             line=String(word)
+            let link = markLinks && ["http://","https://","ftp://","www.","mailto:"].contains { word.contains($0) }
+            var continued=false
             while line.count>width/2 {
                 let part=crop(line,width)
                 if part==line || part.isEmpty {break}
-                lines.append(part);line.removeFirst(part.count)
+                lines.append((continued ? "\u{0}" : "") + part + (link ? "↩" : ""))
+                continued=link
+                line.removeFirst(part.count)
+            }
+            if continued {
+                lines.append("\u{0}"+line)
+                line=""
             }
         }
-        if !line.isEmpty || lines.last != "" {lines.append(line)}
+        if !line.isEmpty || (lines.count==initialCount && lines.last != "") {lines.append(line)}
     }
     return lines
 }
@@ -294,7 +303,7 @@ func strideUI(_ height:Int)->Int {height>=28 ? 4 : (height>=11 ? 3:2)}
 var wrapped:(String,Int,[String])?
 func bodyLines(_ width:Int)->[String] {
     if let w=wrapped,w.1==width,w.0==body {return w.2}
-    let lines=wrap(body,width)
+    let lines=wrap(body,width,markLinks:true)
     wrapped=(body,width,lines)
     return lines
 }
@@ -388,7 +397,9 @@ func view(){
             for (j,l) in lines.dropFirst(offset).prefix(capacity).enumerated(){
                 let r=j+offset
                 if r<=titleLines+1 {centered(j+1,l,r<titleLines ? 6:(r==titleLines ? 1:5),right,measure)}
-                else {draw(j+1,l,0,right,measure)}
+                else if l.hasPrefix("\u{0}") {
+                    draw(j+1,"↪"+String(l.dropFirst()),0,right-1,measure+2)
+                } else {draw(j+1,l,0,right,measure+1)}
             }
         }
     }
