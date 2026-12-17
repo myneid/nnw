@@ -38,7 +38,10 @@ func clip(s string, n int) string {
 	}
 	return s
 }
-func wrap(s string, n int) []string {
+func wrap(s string, n int) []string { return wrapText(s, n, false) }
+
+// Reserve the gutters only for URL breaks within a single word.
+func wrapText(s string, n int, links bool) []string {
 	n = max(2, n)
 	var lines []string
 	for _, p := range strings.Split(s, "\n") {
@@ -51,6 +54,7 @@ func wrap(s string, n int) []string {
 				line = ""
 				used = 0
 			}
+			link := links && (strings.Contains(word, "://") || strings.Contains(word, "www.") || strings.Contains(word, "mailto:"))
 			for size > n {
 				end := 0
 				cols := 0
@@ -61,7 +65,11 @@ func wrap(s string, n int) []string {
 					}
 					cols += cells(r)
 				}
-				lines = append(lines, word[:end])
+				part := word[:end]
+				if link {
+					part += "↩"
+				}
+				lines = append(lines, part)
 				word = word[end:]
 				size -= cols
 			}
@@ -291,7 +299,11 @@ func (s *State) ui(note string) error {
 				case j == titleN+1:
 					at(y, x, rule+lines[j]+reset)
 				default:
-					at(y, x, lines[j])
+					if j > 0 && strings.HasSuffix(lines[j-1], "↩") {
+						at(y, x-1, "↪"+lines[j])
+					} else {
+						at(y, x, lines[j])
+					}
 				}
 				y++
 			}
