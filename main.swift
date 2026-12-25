@@ -64,6 +64,8 @@ func updateIndex(_ feeds:Bool=false){
     if updating != nil || forceOffline {return}
     nextIndexSync=Date().addingTimeInterval(15 * 60)
     changedDuringRefresh=queue
+    // Free the AppleScript bridge so the refresh is not stuck behind article prefetching.
+    filling.cancelAllOperations()
     let task=IndexJob(feeds);updating=task;indexQueue.addOperation(task)
 }
 func load(_ raw:Data?=nil) throws {
@@ -185,9 +187,12 @@ func warmNearby(){
     }
     for i in nearby {_=preview(i,priority:false)}
 }
+// Thrown when a preview is still in flight. Never block the key loop on NetNewsWire:
+// the main loop opens the article as soon as its preview lands.
+struct Pending:Error {}
 func articleData(_ i:Int)throws->Data {
     let task=preview(i,priority:true)
-    task.waitUntilFinished()
+    guard task.isFinished else {throw Pending()}
     guard let result=task.result else{throw Failure("Preview cancelled")}
     do {return try result.get()} catch {cache[i]=nil;throw Failure(String(describing:error))}
 }
@@ -318,7 +323,7 @@ func view(){
     var placement:(Int,Int,Int,Int)?
     if side {
         draw(1,"Feeds and folders",3)
-        let base=max(0,section-n+1)
+        let base=min(max(0,section-(n-1)/2),max(0,sections.count-n))
         for (j,g) in sections.dropFirst(base).prefix(n).enumerated(){
             draw(j+2,(j+base==section ? "› " : "  ")+g.name,j+base==section ? 2:0)
         }
@@ -330,7 +335,9 @@ func view(){
             let mode=demo ? "" : (!online ? " offline":(updating != nil ? " syncing":(stale ? " cached":"")))
             let badge=queue.isEmpty ? "" : " · "+String(queue.count)+" queued"
             centered(1,"\(remaining) unread"+badge+mode,4,1,left-2)
-            let step=strideUI(h),count=max(1,n/step),base=max(0,pos-count+1)
+            // Hold the cursor near the middle and stop scrolling once the last story is on screen.
+            let step=strideUI(h),count=max(1,n/step)
+            let base=min(max(0,pos-(count-1)/2),max(0,rows.count-count))
             if rows.isEmpty {draw(2,updating != nil ? "Loading NetNewsWire…":"No matches · a for all",3)}
             for (j,i) in rows.dropFirst(base).prefix(count).enumerated(){
                 let a=stories[i],selected=j+base==pos,y=2+j*step
@@ -433,7 +440,7 @@ func loop() throws {
         } else {sections=[Section(name:"All feeds",ids:[])]}
         pump()
     }
-    var highlighted:String?,handled=false
+    var highlighted:String?,handled=false,wantOpen:String?
     if demo && widthUI()<72 {try openStory();focus=true}
     while true {
         pump()
@@ -461,11 +468,15 @@ func loop() throws {
             if task.url==remote,let value=task.result {photo=value;images.insert((task.url,value),at:0);if images.count>12 {images.removeLast()}}
         }
         var pending:Preview?
-        if !side && !editing,let i=current,i != loaded,failed==nil,widthUI()>=72 {
+        if !side && !editing,let i=current,i != loaded,failed==nil,widthUI()>=72 || wantOpen != nil {
             if !demo {pending=preview(i,priority:true)}
             if demo || pending?.isFinished==true {
                 pending=nil
-                do {try openStory();requestPhoto()} catch {failed=i;note=(error as? Failure)?.msg ?? error.localizedDescription}
+                let mark=wantOpen==stories[i].identity
+                do {try openStory(mark);if mark {wantOpen=nil};requestPhoto()}
+                catch is Pending {}
+                // Only the fetch means "not cached"; a failed read-marking must not hide the body.
+                catch {if loaded != i {failed=i};wantOpen=nil;note=(error as? Failure)?.msg ?? error.localizedDescription}
             }
         }
         if !handled && !safe && !side && !editing && widthUI()>=72 && heightUI()>=7,
@@ -492,6 +503,8 @@ func loop() throws {
         if key>255 {continue}
         let k=String(UnicodeScalar(key)!)
         note=""
+        // Any keystroke retires an earlier open request; the handlers below re-arm it when needed.
+        wantOpen=nil
         if editing {
             switch key {case 10,13:editing=false;case 27:query="";editing=false;case 127,8:if !query.isEmpty {query.removeLast()};case 32...126:query+=k;default:break}
             filter();continue
@@ -558,6 +571,9 @@ func loop() throws {
 
             default:break
             }
+        } catch is Pending {
+            wantOpen=rows.indices.contains(pos) ? stories[rows[pos]].identity : nil
+            note="Loading article…"
         } catch let e as Failure {note=e.msg}
     }
 }
