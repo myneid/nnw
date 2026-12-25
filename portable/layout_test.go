@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -23,6 +24,50 @@ func TestHeadlineLayout(t *testing.T) {
 	lines, n := articleLines(Article{Title: "Title", Source: "Feed", Body: "Alpha\nBeta"}, 40)
 	if n != 1 || lines[1] != "Feed" || lines[4] != "Alpha" || lines[6] != "Beta" {
 		t.Fatal(lines)
+	}
+}
+func TestListScroll(t *testing.T) {
+	items := make([]Article, 40)
+	rows := make([]int, 40)
+	for i := range items {
+		items[i] = Article{Source: "Feed", Title: fmt.Sprintf("Story %d", i)}
+		rows[i] = i
+	}
+	s := State{Items: items}
+	// left 38, height 32: stride 4, so seven stories fit and the middle slot is the fourth.
+	bar := selected + strings.Repeat(" ", 38) + reset
+	top := func(pos int) int {
+		first := -1
+		s.sidebar(func(y, x int, v string) {
+			if x == 1 && v == bar && (first < 0 || y < first) {
+				first = y
+			}
+		}, rows, pos, 38, 32, 0, "", "")
+		return first
+	}
+	if got := top(0); got != 3 {
+		t.Fatalf("first story should stay at the top row, got %d", got)
+	}
+	if got := top(20); got != 15 {
+		t.Fatalf("cursor should hold the middle slot (row 15), got %d", got)
+	}
+	if got := top(39); got != 27 {
+		t.Fatalf("last story should be the bottom slot (row 27), got %d", got)
+	}
+}
+func TestSyncerHandsOffWork(t *testing.T) {
+	old := backend
+	defer func() { backend = old }()
+	p := newSyncer()
+	backend = "netnewswire"
+	p.active = true
+	if p.start(&State{}) {
+		t.Fatal("a second refresh must not start while one is in flight")
+	}
+	p.active = false
+	backend = "local"
+	if p.start(&State{}) {
+		t.Fatal("local feeds must stay on the synchronous path")
 	}
 }
 func TestSelection(t *testing.T) {

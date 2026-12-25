@@ -177,6 +177,7 @@ func (s *State) ui(note string) error {
 	var title, photo layer
 	attempted := map[string]bool{}
 	warm := newWarmer()
+	sync := newSyncer()
 	imageRows := 0
 	auto := true
 	defer func() { fmt.Print(title.clear(), photo.clear()) }()
@@ -318,6 +319,33 @@ func (s *State) ui(note string) error {
 				}
 			}
 			continue
+		case result := <-sync.ready:
+			// Keep the cursor on whatever the reader is looking at now, not when the sync began.
+			active := ""
+			if i >= 0 {
+				active = s.Items[i].key()
+			}
+			if e = sync.accept(s, result); e != nil {
+				note = e.Error()
+			} else {
+				note = "Synced " + time.Now().Format("15:04")
+				visible := 0
+				for _, a := range s.Items {
+					if !matches(a, filter, feed, query) {
+						continue
+					}
+					if a.key() == active {
+						pos = visible
+						break
+					}
+					visible++
+				}
+			}
+			if e = save(stateFile, s); e != nil {
+				return e
+			}
+			auto = true
+			continue
 		case ch, ok = <-keys:
 			if !ok {
 				return nil
@@ -456,6 +484,14 @@ func (s *State) ui(note string) error {
 		case 'r', 'R':
 			if offline {
 				note = "Offline"
+				continue
+			}
+			if sync.active {
+				note = "Already syncing…"
+				continue
+			}
+			if sync.start(s) {
+				note = "Syncing…"
 				continue
 			}
 			active := ""
