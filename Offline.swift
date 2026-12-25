@@ -136,21 +136,30 @@ func pump(){
     }
 }
 let filling=OperationQueue()
-func warmDisk(){
-    guard !demo && !forceOffline && online else{return}
-    filling.cancelAllOperations()
-    let list=stories.filter{!$0.seen || $0.star}
-    filling.addOperation {
+// A plain block operation cannot be cancelled once it starts, so prefetching used to keep
+// hammering the AppleScript bridge through a refresh and stall whatever the reader asked for.
+final class WarmJob:Operation,@unchecked Sendable {
+    let list:[Story]
+    init(_ list:[Story]){self.list=list}
+    override func main(){
         var errors=0
-        for a in list.reversed() {
+        for a in list {
+            if isCancelled {return}
             if FileManager.default.fileExists(atPath:a.file.path){continue}
-            guard errors<3,running() else{break}
+            // Prefetch only while nothing the reader is waiting for needs the bridge.
+            while !isCancelled && previews.operationCount>0 {Thread.sleep(forTimeInterval:0.2)}
+            guard !isCancelled,errors<3,running() else{return}
             do {_=try localArticle(a)} catch {
                 errors+=1
-                if String(describing:error).contains("-1712"){break}
+                if String(describing:error).contains("-1712"){return}
             }
         }
     }
+}
+func warmDisk(){
+    guard !demo && !forceOffline && online else{return}
+    filling.cancelAllOperations()
+    filling.addOperation(WarmJob(Array(stories.filter{!$0.seen || $0.star}.reversed())))
 }
 func savedIndex()->IndexSnapshot? {
     for url in [indexURL,legacyIndex] {

@@ -116,7 +116,8 @@ func (s *State) sidebar(at painter, rows []int, pos, left, h, filter int, feed, 
 		step = 4
 	}
 	count := max(1, (h-3)/step)
-	start := max(0, pos-count+1)
+	// Hold the cursor near the middle and stop scrolling once the last story is on screen.
+	start := min(max(0, pos-(count-1)/2), max(0, len(rows)-count))
 	for j := start; j < min(len(rows), start+count); j++ {
 		a := s.Items[rows[j]]
 		y := 3 + (j-start)*step

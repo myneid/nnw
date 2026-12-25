@@ -251,6 +251,45 @@ func publish() error {
 	}
 	return errors.Join(errs...)
 }
+
+// The UI owns all mutable state. The sync worker gets a copy of the request and hands
+// back a snapshot; only the UI goroutine merges it. Without this a slow bridge froze
+// the whole reader, including the unattended fifteen minute refresh.
+type syncResult struct {
+	snap Snapshot
+	err  error
+}
+type syncer struct {
+	ready  chan syncResult
+	active bool
+}
+
+func newSyncer() *syncer { return &syncer{ready: make(chan syncResult, 1)} }
+
+// start reports whether the refresh was handed to a worker. Backends that interleave
+// their own I/O with state updates are left to the caller's synchronous path.
+func (p *syncer) start(s *State) bool {
+	if p.active || offline || !bridgeMode() {
+		return false
+	}
+	req := Request{Device: s.Device}
+	if !readOnly {
+		req.Changes = append([]Change(nil), s.Pending...)
+	}
+	p.active = true
+	go func() {
+		v, e := exchange(req)
+		p.ready <- syncResult{snap: v, err: e}
+	}()
+	return true
+}
+func (p *syncer) accept(s *State, r syncResult) error {
+	p.active = false
+	if r.err != nil {
+		return r.err
+	}
+	return s.merge(r.snap)
+}
 func (s *State) refresh() error {
 	if offline {
 		return nil
