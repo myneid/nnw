@@ -97,3 +97,36 @@ func TestPreviewIdentity(t *testing.T) {
 		t.Fatal("stale preview applied")
 	}
 }
+
+func TestPhotoWindow(t *testing.T) {
+	b, k, o, n, d := backend, kitty, offline, noImages, dir
+	defer func() { backend, kitty, offline, noImages, dir = b, k, o, n, d }()
+	backend, kitty, offline, noImages, dir = "remote", true, false, false, t.TempDir()
+	a := Article{ID: "next", Body: "preview", Image: "fixture"}
+	if err := write(dir+"/images/"+hash(a.Image)+".png", []byte("cached")); err != nil {
+		t.Fatal(err)
+	}
+	s := State{Items: []Article{{ID: "active"}, {ID: "hidden"}, a}}
+	p := newWarmer()
+	attempted := map[string]bool{}
+	p.nearbyPhotos(&s, []int{0, 2}, 0, attempted)
+	r := <-p.ready
+	if !r.image || r.article.ID != "next" || len(p.pictures) != 1 {
+		t.Fatal(r)
+	}
+	p.accept(&s, r)
+	p.nearbyPhotos(&s, []int{0, 2}, 0, attempted)
+	if len(p.pictures) != 0 || s.Items[2].Seen || len(s.Pending) != 0 || attempted[previewID(a)] {
+		t.Fatal("unexpected retry, read or blocked foreground")
+	}
+}
+
+func TestFlushDuringNavigation(t *testing.T) {
+	s := State{Device: "mac", Seq: 2, Items: []Article{{ID: "current"}}, Pending: []Change{{Seq: 1}, {Seq: 2}}}
+	p := newSyncer()
+	p.active = true
+	err := p.accept(&s, syncResult{flagsOnly: true, snap: Snapshot{Ack: map[string]uint64{"mac": 1}}})
+	if err != nil || p.active || len(s.Pending) != 1 || s.Pending[0].Seq != 2 || len(s.Items) != 1 {
+		t.Fatal(err, s)
+	}
+}

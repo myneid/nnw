@@ -13,7 +13,10 @@ def chunk(k,b):
     return struct.pack('!I',len(b))+k+b+struct.pack('!I',zlib.crc32(k+b))
 png=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!2I5B',320,180,8,2,0,0,0))+chunk(b'IDAT',zlib.compress((b'\0'+b'\x20\xb0\x70'*320)*180))+chunk(b'IEND',b'')
 open(root+'/images/'+hashlib.sha256(url.encode()).hexdigest()+'.png','wb').write(png)
+fixture=open(root+"/state.json","rb").read()
 def check(opts,n):
+    with open(root+"/state.json","wb") as f:
+        f.write(fixture)
     pid,fd=pty.fork()
     if not pid:
         os.environ.pop('TMUX',None)

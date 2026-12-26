@@ -32,7 +32,7 @@ func (s *State) importSwift(src string) error {
 		}
 		a.URL = parts[0]
 		a.Image = parts[1]
-		a.Body = plain(parts[2])
+		a.setBody(parts[2])
 		if m := img.FindStringSubmatch(parts[2]); a.Image == "" && len(m) > 1 {
 			a.Image = resolve(a.URL, m[1])
 		}

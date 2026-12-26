@@ -174,7 +174,7 @@ func parseFeed(raw string, b []byte) ([]Article, error) {
 			body = first(body, l.Text)
 		}
 		body = first(body, v.Description, v.Summary)
-		a.Body = plain(body)
+		a.setBody(body)
 		a.ID = first(v.ID, v.GUID, a.URL, hash(a.Title+body))
 		if a.Image == "" {
 			a.Image = resolve(raw, v.Thumb.URL)

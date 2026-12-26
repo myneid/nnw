@@ -38,7 +38,10 @@ func clip(s string, n int) string {
 	}
 	return s
 }
-func wrap(s string, n int) []string {
+func wrap(s string, n int) []string { return wrapText(s, n, false) }
+
+// Reserve the gutters only for URL breaks within a single word.
+func wrapText(s string, n int, links bool) []string {
 	n = max(2, n)
 	var lines []string
 	for _, p := range strings.Split(s, "\n") {
@@ -51,6 +54,7 @@ func wrap(s string, n int) []string {
 				line = ""
 				used = 0
 			}
+			link := links && (strings.Contains(word, "://") || strings.Contains(word, "www.") || strings.Contains(word, "mailto:"))
 			for size > n {
 				end := 0
 				cols := 0
@@ -61,7 +65,11 @@ func wrap(s string, n int) []string {
 					}
 					cols += cells(r)
 				}
-				lines = append(lines, word[:end])
+				part := word[:end]
+				if link {
+					part += "↩"
+				}
+				lines = append(lines, part)
 				word = word[end:]
 				size -= cols
 			}
@@ -145,8 +153,8 @@ func (s *State) ui(note string) error {
 	}
 	stty("raw", "-echo")
 	defer stty(mode)
-	fmt.Print("\033[?1049h\033[?25l")
-	defer fmt.Print("\033[?25h\033[?1049l")
+	fmt.Print("\033[?1049h\033[?25l", mouseOn)
+	defer fmt.Print(mouseOff, "\033[?25h\033[?1049l")
 	raw := bufio.NewReader(os.Stdin)
 	keys := make(chan byte, 128)
 	done := make(chan struct{})
@@ -172,12 +180,29 @@ func (s *State) ui(note string) error {
 		ticks = ticker.C
 	}
 	input := bufio.NewReader(keyStream(keys))
-	pos, off, filter := 0, 0, 0
+	pos, off, filter := 0, 0, viewUnread
+	var list listWindow
+	follow := true
 	query, feed := "", ""
+	// Keep stories opened in this Unread session navigable until the view changes.
+	opened := map[string]bool{}
+	visibleInView := func(a Article) bool {
+		if filter == viewUnread && a.Seen && opened[previewID(a)] {
+			a.Seen = false
+		}
+		return matches(a, filter, feed, query)
+	}
 	var title, photo layer
+	var previous screen
 	attempted := map[string]bool{}
 	warm := newWarmer()
 	sync := newSyncer()
+	var flushTicks <-chan time.Time
+	if backend == "netnewswire" && !offline && !readOnly {
+		flushTimer := time.NewTicker(3 * time.Second)
+		defer flushTimer.Stop()
+		flushTicks = flushTimer.C
+	}
 	imageRows := 0
 	auto := true
 	defer func() { fmt.Print(title.clear(), photo.clear()) }()
@@ -192,17 +217,16 @@ func (s *State) ui(note string) error {
 		}
 		var rows []int
 		for i, a := range s.Items {
-			if !matches(a, filter, feed, query) {
+			if !visibleInView(a) {
 				continue
 			}
 			rows = append(rows, i)
 		}
 		pos = min(max(pos, 0), max(0, len(rows)-1))
+		list.layout(h, len(rows), pos, follow)
 		var buf strings.Builder
-		at := func(y, x int, v string) { fmt.Fprintf(&buf, "\033[%d;%dH%s", y, x, v) }
-		for row := 1; row <= h; row++ {
-			at(row, 1, "\033[2K")
-		}
+		current := screen{w, make([]strings.Builder, h)}
+		at := current.at
 		if left == 0 && len(rows) > 0 {
 			center(at, 1, 1, w, muted, fmt.Sprintf("%s  ·  %d / %d", viewNames[filter], pos+1, len(rows)))
 		}
@@ -222,10 +246,14 @@ func (s *State) ui(note string) error {
 		if len(rows) > 0 {
 			i = rows[pos]
 			a := &s.Items[i]
+			warm.nearbyPhotos(s, rows, pos, attempted)
 			warm.schedule(s, rows, pos)
 			id := previewID(*a)
 			waiting := !offline && bridgeMode() && a.Body == "" && !warm.failed[id]
-			if auto && !strings.Contains(a.Body, "(No article text in feed.)") && !readOnly && !a.Seen && a.Body != "" && filter != viewUnread {
+			if auto && !strings.Contains(a.Body, "(No article text in feed.)") && !readOnly && !a.Seen && strings.TrimSpace(a.Body) != "" {
+				if filter == viewUnread {
+					opened[id] = true
+				}
 				if e := s.change(i, "read"); e != nil {
 					return e
 				}
@@ -235,7 +263,7 @@ func (s *State) ui(note string) error {
 			}
 			auto = auto && waiting
 			if left > 0 {
-				s.sidebar(at, rows, pos, left, h, filter, feed, query)
+				s.sidebar(at, rows, list, pos, left, h, filter, feed, query)
 			}
 			x, width := articleColumn(w, left)
 			display := *a
@@ -250,7 +278,7 @@ func (s *State) ui(note string) error {
 			imageRows = 0
 			if off == 0 && kitty && !noImages {
 				if !*plainTitle && width >= 38 && capacity >= 14 {
-					n := title.show(&buf, fmt.Sprintf("%d:%s", w, a.Title), y, x, width, func() ([]byte, int, int) { return headline(a.Title, width) })
+					n := title.show(&buf, at, fmt.Sprintf("%d:%s", w, a.Title), y, x, width, func() ([]byte, int, int) { return headline(a.Title, width) })
 					if n > 0 {
 						showTitle = true
 						lines = lines[titleN:]
@@ -261,7 +289,7 @@ func (s *State) ui(note string) error {
 					}
 				}
 				if !waiting && (a.Image != "" || bridgeMode() && a.URL != "") && capacity-titleN >= 9 {
-					n := photo.show(&buf, fmt.Sprintf("%d:%d:%d:%s:%s", w, h, y+titleN, a.Image, a.URL), y+titleN+2, x, width, func() ([]byte, int, int) { return renderPicture(*a, width, capacity-titleN-5, false) })
+					n := photo.show(&buf, at, fmt.Sprintf("%d:%d:%d:%s:%s", w, h, y+titleN, a.Image, a.URL), y+titleN+2, x, width, func() ([]byte, int, int) { return renderPicture(*a, width, capacity-titleN-5, false) })
 					if n > 0 {
 						showImage = true
 						imageRows += n
@@ -293,7 +321,11 @@ func (s *State) ui(note string) error {
 				case j == titleN+1:
 					at(y, x, rule+lines[j]+reset)
 				default:
-					at(y, x, lines[j])
+					if j > 0 && strings.HasSuffix(lines[j-1], "↩") {
+						at(y, x-1, "↪"+lines[j])
+					} else {
+						at(y, x, lines[j])
+					}
 				}
 				y++
 			}
@@ -306,7 +338,8 @@ func (s *State) ui(note string) error {
 		}
 		at(h-1, 1, "\033[33m"+clip(note, w)+"\033[0m")
 		at(h, 1, viewBar(filter, w))
-		fmt.Print(buf.String())
+		fmt.Print(current.diff(previous, buf.String()))
+		previous = current
 		var ch byte
 		var e error
 		var ok bool
@@ -319,7 +352,21 @@ func (s *State) ui(note string) error {
 				}
 			}
 			continue
+		case <-flushTicks:
+			sync.flush(s)
+			continue
 		case result := <-sync.ready:
+			if result.flagsOnly {
+				if err := sync.accept(s, result); err != nil {
+					note = err.Error()
+				} else {
+					note = fmt.Sprintf("Saved • %d pending", len(s.Pending))
+				}
+				if err := save(stateFile, s); err != nil {
+					return err
+				}
+				continue
+			}
 			// Keep the cursor on whatever the reader is looking at now, not when the sync began.
 			active := ""
 			if i >= 0 {
@@ -331,7 +378,7 @@ func (s *State) ui(note string) error {
 				note = "Synced " + time.Now().Format("15:04")
 				visible := 0
 				for _, a := range s.Items {
-					if !matches(a, filter, feed, query) {
+					if !visibleInView(a) {
 						continue
 					}
 					if a.key() == active {
@@ -365,6 +412,17 @@ func (s *State) ui(note string) error {
 				}
 			case <-time.After(60 * time.Millisecond):
 			}
+			if d == '<' {
+				if m, valid := readMouse(keys); valid {
+					if target, clicked := list.mouse(m, left, w, h, len(rows), &off); clicked {
+						pos, off, auto, follow = target, 0, true, false
+						note = ""
+					} else if m.x <= left && (m.button == 64 || m.button == 65) {
+						follow = false
+					}
+				}
+				continue
+			}
 			ch = map[byte]byte{'A': 'k', 'B': 'j', 'C': ' ', 'D': 'b'}[d]
 		}
 		note = ""
@@ -374,6 +432,7 @@ func (s *State) ui(note string) error {
 			if i >= 0 {
 				delete(attempted, previewID(s.Items[i]))
 				delete(warm.failed, previewID(s.Items[i]))
+				warm.reformat = previewID(s.Items[i])
 			}
 			off = 0
 			auto = true
@@ -386,12 +445,35 @@ func (s *State) ui(note string) error {
 				continue
 			}
 			fmt.Print(title.clear(), photo.clear())
+			fmt.Print(mouseOff)
+			previous = screen{}
 			note, e = s.manager(input, h, w)
+			fmt.Print(mouseOn)
 			if e != nil {
 				return e
 			}
 		case 'q', 3:
 			if !offline && !readOnly && len(s.Pending) > 0 {
+				if backend == "netnewswire" {
+					if sync.active { // Pending changes are already durable; avoid racing the bridge lock.
+						select {
+						case result := <-sync.ready:
+							if result.flagsOnly {
+								_ = sync.accept(s, result)
+							}
+						case <-time.After(800 * time.Millisecond):
+							return nil
+						}
+					}
+					err := s.syncMac(true)
+					if e = save(stateFile, s); e != nil {
+						return e
+					}
+					if err != nil {
+						return fmt.Errorf("saved pending changes: %w", err)
+					}
+					return nil
+				}
 				if e = s.refresh(); e != nil {
 					return fmt.Errorf("saved pending changes: %w", e)
 				}
@@ -399,6 +481,7 @@ func (s *State) ui(note string) error {
 			}
 			return nil
 		case 'j', 'k':
+			follow = true
 			if ch == 'j' {
 				pos++
 			} else {
@@ -415,6 +498,8 @@ func (s *State) ui(note string) error {
 		case 'b':
 			off = max(0, off-h+6)
 		case 'f', '1', '2', '3', '4', 'a', 'u', 'd', '*':
+			follow = true
+			clear(opened)
 			filter = chooseView(ch, filter)
 			if ch == '1' || ch == 'a' {
 				feed = ""
@@ -424,6 +509,8 @@ func (s *State) ui(note string) error {
 			off = 0
 			auto = true
 		case 9:
+			follow = true
+			clear(opened)
 			if feed == "" && i >= 0 {
 				feed = s.Items[i].Feed
 			} else {
@@ -433,7 +520,11 @@ func (s *State) ui(note string) error {
 			off = 0
 			auto = true
 		case '/':
+			follow = true
+			clear(opened)
 			query = ""
+			previous.rows[h-1].Reset()
+			fmt.Print(mouseOff)
 			for {
 				fmt.Printf("\033[%d;1H\033[K/%s", h, clip(query, w-2))
 				r, _, err := input.ReadRune()
@@ -455,6 +546,7 @@ func (s *State) ui(note string) error {
 			pos = 0
 			off = 0
 			auto = true
+			fmt.Print(mouseOn)
 		case 'm', 's':
 			if i < 0 || readOnly {
 				note = "Read only"
@@ -470,13 +562,18 @@ func (s *State) ui(note string) error {
 					op = "unstar"
 				}
 			}
+			if filter == viewUnread && ch == 'm' {
+				opened[previewID(s.Items[i])] = true
+				auto = false
+			}
 			if e = s.change(i, op); e != nil {
 				return e
 			}
 			if e = save(stateFile, s); e != nil {
 				return e
 			}
-			if !matches(s.Items[i], filter, feed, query) {
+			if !visibleInView(s.Items[i]) {
+				follow = true
 				off = 0
 				auto = true
 			}
@@ -504,7 +601,7 @@ func (s *State) ui(note string) error {
 				note = "Synced " + time.Now().Format("15:04")
 				visible := 0
 				for _, a := range s.Items {
-					if !matches(a, filter, feed, query) {
+					if !visibleInView(a) {
 						continue
 					}
 					if a.key() == active {

@@ -73,7 +73,7 @@ func center(at painter, y, x, width int, style, text string) {
 	text = fit(text, width)
 	at(y, x+(width-span(text))/2, style+text+reset)
 }
-func (s *State) sidebar(at painter, rows []int, pos, left, h, filter int, feed, query string) {
+func (s *State) sidebar(at painter, rows []int, list listWindow, pos, left, h, filter int, feed, query string) {
 	unread := 0
 	for _, i := range rows {
 		if !s.Items[i].Seen {
@@ -92,7 +92,7 @@ func (s *State) sidebar(at painter, rows []int, pos, left, h, filter int, feed, 
 	}
 	badge := fmt.Sprintf("%d articles · %d unread", len(rows), unread)
 	if filter == viewUnread {
-		badge = fmt.Sprintf("%d unread", len(rows))
+		badge = fmt.Sprintf("%d unread", unread)
 	}
 	if filter == viewRead {
 		badge = fmt.Sprintf("%d read", len(rows))
@@ -111,13 +111,7 @@ func (s *State) sidebar(at painter, rows []int, pos, left, h, filter int, feed, 
 	for y := 1; y < h; y++ {
 		at(y, left+1, rule+"│"+reset)
 	}
-	step := 3
-	if h >= 28 {
-		step = 4
-	}
-	count := max(1, (h-3)/step)
-	// Hold the cursor near the middle and stop scrolling once the last story is on screen.
-	start := min(max(0, pos-(count-1)/2), max(0, len(rows)-count))
+	start, count, step := list.start, list.count, list.step
 	for j := start; j < min(len(rows), start+count); j++ {
 		a := s.Items[rows[j]]
 		y := 3 + (j-start)*step
@@ -178,12 +172,16 @@ func articleLines(a Article, width int) ([]string, int) {
 		source = "★ " + source
 	}
 	lines = append(lines, source, strings.Repeat("─", width), "")
+	if a.Format != nil && a.Body != "" {
+		lines = append(lines, a.Format.lines(width)...)
+		return append(lines, wrapText(a.URL, width, true)...), n
+	}
 	for _, p := range strings.Split(first(a.Body, "No cached article text"), "\n") {
 		if strings.TrimSpace(p) == "" {
 			continue
 		}
-		lines = append(lines, wrap(p, width)...)
+		lines = append(lines, wrapText(p, width, true)...)
 		lines = append(lines, "")
 	}
-	return append(lines, wrap(a.URL, width)...), n
+	return append(lines, wrapText(a.URL, width, true)...), n
 }
