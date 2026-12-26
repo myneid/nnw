@@ -358,7 +358,7 @@ func (s *State) ui(note string) error {
 		case result := <-sync.ready:
 			if result.flagsOnly {
 				if err := sync.accept(s, result); err != nil {
-					note = err.Error()
+					note = fmt.Sprintf("Flag sync: %v • %d pending", err, len(s.Pending))
 				} else {
 					note = fmt.Sprintf("Saved • %d pending", len(s.Pending))
 				}

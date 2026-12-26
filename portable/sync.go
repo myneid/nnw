@@ -346,29 +346,24 @@ func (s *State) refresh() error {
 	return s.merge(v)
 }
 
-// On quit, acknowledge only confirmed changes. Never reload the entire catalog.
+// Bound the batch, not the whole batch's time: each bridge call has its own
+// timeout. Leave later edits in the durable queue for the next tick.
 func (p *syncer) flush(s *State) {
 	if p.active || backend != "netnewswire" || offline || readOnly || len(s.Pending) == 0 {
 		return
 	}
 	p.active = true
-	copyState := State{Device: s.Device, Seq: s.Seq, Pending: append([]Change(nil), s.Pending...), Items: append([]Article(nil), s.Items...)}
+	copyState := State{Device: s.Device, Seq: s.Seq, Pending: append([]Change(nil), s.Pending[:min(8, len(s.Pending))]...), Items: append([]Article(nil), s.Items...)}
 	go func() {
-		v, err := copyState.macRequest(true)
+		v, err := copyState.macRequest(false, call)
 		p.ready <- syncResult{snap: v, err: err, flagsOnly: true}
 	}()
 }
 
-func (s *State) macRequest(quit bool) (Snapshot, error) {
+func (s *State) macRequest(list bool, bridge func(...string) ([]byte, error)) (Snapshot, error) {
 	r := Request{Device: s.Device}
 	if !readOnly {
 		r.Changes = s.Pending
-	}
-	ctx := context.Background()
-	if quit {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, 750*time.Millisecond)
-		defer cancel()
 	}
 	links := map[string]string{}
 	for _, a := range s.Items {
@@ -383,12 +378,18 @@ func (s *State) macRequest(quit bool) (Snapshot, error) {
 				args = append(args, link)
 			}
 		}
-		return runBridge(ctx, args...)
+		return bridge(args...)
 	}
-	return macExchange(r, invoke, !quit)
+	return macExchange(r, invoke, list)
 }
 func (s *State) syncMac(quit bool) error {
-	v, err := s.macRequest(quit)
+	bridge := call
+	if quit {
+		ctx, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
+		defer cancel()
+		bridge = func(args ...string) ([]byte, error) { return runBridge(ctx, args...) }
+	}
+	v, err := s.macRequest(!quit, bridge)
 	if quit || err != nil {
 		if ack := v.Ack[s.Device]; ack <= s.Seq {
 			for len(s.Pending) > 0 && s.Pending[0].Seq <= ack {
