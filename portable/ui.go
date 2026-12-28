@@ -196,6 +196,7 @@ func (s *State) ui(note string) error {
 	var previous screen
 	attempted := map[string]bool{}
 	warm := newWarmer()
+	var reader webReader
 	sync := newSyncer()
 	var flushTicks <-chan time.Time
 	if backend == "netnewswire" && !offline && !readOnly {
@@ -243,6 +244,10 @@ func (s *State) ui(note string) error {
 			center(at, 3, 1, w, muted, "No matching headlines")
 			center(at, 5, 1, w, accent, "1  Show all articles")
 		}
+		if reader.key != "" && (len(rows) == 0 || reader.key != webKey(s.Items[rows[pos]])) {
+			reader.close()
+			off = 0
+		}
 		if len(rows) > 0 {
 			i = rows[pos]
 			a := &s.Items[i]
@@ -272,6 +277,11 @@ func (s *State) ui(note string) error {
 			} else if warm.failed[id] && a.Body == "" {
 				display.Body = "Preview unavailable · i retry"
 			}
+			if reader.page.Body != "" {
+				display.Body, display.Format = reader.page.Body, reader.page.Format
+				display.Image = first(display.Image, reader.page.Image)
+				waiting = false
+			}
 			lines, titleN := articleLines(display, width)
 			y := 2
 			capacity := h - 3
@@ -288,13 +298,13 @@ func (s *State) ui(note string) error {
 						imageRows += n
 					}
 				}
-				if !waiting && (a.Image != "" || bridgeMode() && a.URL != "") && capacity-titleN >= 9 {
-					n := photo.show(&buf, at, fmt.Sprintf("%d:%d:%d:%s:%s", w, h, y+titleN, a.Image, a.URL), y+titleN+2, x, width, func() ([]byte, int, int) { return renderPicture(*a, width, capacity-titleN-5, false) })
+				if !waiting && (display.Image != "" || bridgeMode() && a.URL != "") && capacity-titleN >= 9 {
+					n := photo.show(&buf, at, fmt.Sprintf("%d:%d:%d:%s:%s", w, h, y+titleN, display.Image, a.URL), y+titleN+2, x, width, func() ([]byte, int, int) { return renderPicture(display, width, capacity-titleN-5, false) })
 					if n > 0 {
 						showImage = true
 						imageRows += n
 					} else if !attempted[id] && !offline {
-						warm.image(*a)
+						warm.image(display)
 						if warm.pictures[id] {
 							attempted[id] = true
 						}
@@ -302,7 +312,7 @@ func (s *State) ui(note string) error {
 				}
 			}
 			maxOff := max(0, len(lines)-capacity)
-			if kitty && !noImages && a.Image != "" {
+			if kitty && !noImages && display.Image != "" {
 				maxOff = max(1, maxOff)
 			}
 			off = min(off, maxOff)
@@ -336,7 +346,13 @@ func (s *State) ui(note string) error {
 		if !showImage {
 			buf.WriteString(photo.clear())
 		}
-		at(h-1, 1, "\033[33m"+clip(note, w)+"\033[0m")
+		status := note
+		if reader.ready != nil {
+			status = "Loading article… · W cancel"
+		} else if reader.key != "" && status == "" {
+			status = "Web article · W snippet"
+		}
+		at(h-1, 1, "\033[33m"+clip(status, w)+"\033[0m")
 		at(h, 1, viewBar(filter, w))
 		fmt.Print(current.diff(previous, buf.String()))
 		previous = current
@@ -344,6 +360,19 @@ func (s *State) ui(note string) error {
 		var e error
 		var ok bool
 		select {
+		case result := <-reader.ready:
+			reader.ready = nil
+			reader.page = result.page
+			if result.page.Body == "" {
+				reader.close()
+			} else {
+				off = 0
+				delete(attempted, previewID(s.Items[i]))
+			}
+			if result.err != nil {
+				note = "Reader: " + result.err.Error() + " · W retry"
+			}
+			continue
 		case result := <-warm.ready:
 			updated := warm.accept(s, result)
 			if updated >= 0 && updated == i {
@@ -427,6 +456,11 @@ func (s *State) ui(note string) error {
 		}
 		note = ""
 		switch ch {
+		case 'W':
+			if i >= 0 {
+				note = reader.toggle(s.Items[i])
+				off = 0
+			}
 		case 'i':
 			fmt.Print(photo.clear())
 			if i >= 0 {
@@ -651,7 +685,7 @@ func viewBar(active, w int) string {
 		fmt.Fprintf(&b, "%s%d %s%s ", style, j+1, name, reset)
 	}
 	if w >= 44 {
-		b.WriteString(muted + clip(" F feeds  j/k move  m read/unread  s star  Tab feed  / search  r sync  q quit", w-34) + reset)
+		b.WriteString(muted + clip(" W web  F feeds  j/k move  m read/unread  s star  Tab feed  / search  r sync  q quit", w-34) + reset)
 	}
 	return b.String()
 }

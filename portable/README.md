@@ -15,9 +15,11 @@ A second executable, not a replacement for the Swift app. Go 1.23+, no downloade
     ./nnw-portable
     ./nnw-portable --offline --list
 
-Repeat --add for additional subscriptions. Local RSS 2.0/Atom retains previously downloaded entries; read/star state is private. HTTPS publisher requests use public IPv4 only. Basic HTML-to-text conversion. No automatic pruning or full web reader yet. With images enabled, the NetNewsWire bridge tries HTTPS feed metadata and then the publisher’s article metadata if the preview lacks an image. Use --no-images to skip these lookups.
+Repeat --add for additional subscriptions. Local RSS 2.0/Atom retains previously downloaded entries; read/star state is private. HTTPS publisher requests use public IPv4 only. Basic HTML-to-text conversion. No automatic pruning. With images enabled, the NetNewsWire bridge tries HTTPS feed metadata and then the publisher’s article metadata if the preview lacks an image. Use --no-images to skip these lookups.
 
 ## Controls and data
+
+Press **W** (Shift+w) to load the publisher article in the preview pane. Press W again to cancel or return to the snippet. Moving to another story restores the feed view. The reader uses HTTPS, extracts formatted text without JavaScript or login cookies and reuses the Kitty lead image where available. Some sites return partial text or block access; the original URL remains in the footer. Successful extractions are stored locally in reader/ for offline use. --no-images still permits explicit W text requests; --offline never fetches.
 
 The reader starts in Unread. Wheel over the list to browse without opening stories, click a headline to select it, or wheel over the article to scroll its text. Requires a terminal with SGR mouse reporting.
 
