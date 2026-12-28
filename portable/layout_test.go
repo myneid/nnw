@@ -38,11 +38,13 @@ func TestListScroll(t *testing.T) {
 	bar := selected + strings.Repeat(" ", 38) + reset
 	top := func(pos int) int {
 		first := -1
+		var list listWindow
+		list.layout(32, len(rows), pos, true)
 		s.sidebar(func(y, x int, v string) {
 			if x == 1 && v == bar && (first < 0 || y < first) {
 				first = y
 			}
-		}, rows, pos, 38, 32, 0, "", "")
+		}, rows, list, pos, 38, 32, 0, "", "")
 		return first
 	}
 	if got := top(0); got != 3 {
@@ -77,7 +79,7 @@ func TestSelection(t *testing.T) {
 		if x == 1 && v == selected+strings.Repeat(" ", 38)+reset {
 			painted++
 		}
-	}, []int{0}, 0, 38, 32, 0, "", "")
+	}, []int{0}, listWindow{0, 4, 7}, 0, 38, 32, 0, "", "")
 	if painted != 3 {
 		t.Fatalf("highlight rows: %d", painted)
 	}

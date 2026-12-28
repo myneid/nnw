@@ -48,7 +48,13 @@ on run argv
                         if (id of art as text) is not targetID then error "Article ID mismatch."
                         set ttl to title of art
                         if ttl is missing value then set ttl to "(Untitled)"
-                        if ttl is not (item 4 of argv) then error "Headline changed. Refresh first."
+                        if ttl is not (item 4 of argv) then
+                            if op is not "read" or (count of argv) is not 5 then error "Headline changed. Refresh first."
+                            set currentLink to url of art
+                            if currentLink is missing value then error "Missing article URL."
+                            set cachedLink to current application's NSString's stringWithString:(item 5 of argv)
+                            if not (cachedLink's isEqualToString:(currentLink as text)) as boolean then error "Headline and URL changed."
+                        end if
                         if op is "show" or op is "preview" then
                             set b to html of art
                             if b is missing value or b is "" then set b to contents of art

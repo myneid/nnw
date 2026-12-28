@@ -13,6 +13,7 @@ import (
 )
 
 type Article struct {
+	Format                                    *typography `json:",omitempty"`
 	Feed, Source, ID, Title, URL, Image, Body string
 	Seen, Star                                bool
 	When                                      int64
@@ -96,6 +97,7 @@ func (s *State) merge(v Snapshot) error {
 		index[k] = a
 		if b, ok := old[k]; ok && a.Title == b.Title && a.Body == "" {
 			a.Body = b.Body
+			a.Format = b.Format
 			a.Image = b.Image
 			a.URL = b.URL
 		}
