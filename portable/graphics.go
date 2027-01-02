@@ -26,7 +26,10 @@ type layer struct {
 }
 
 func packet(s string) string {
-	cmd := "\033_G" + s + "\033\\"
+	return terminalPacket("\033_G" + s + "\033\\")
+}
+
+func terminalPacket(cmd string) string {
 	if mux {
 		return "\033Ptmux;" + strings.ReplaceAll(cmd, "\033", "\033\033") + "\033\\"
 	}

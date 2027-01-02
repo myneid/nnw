@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -146,6 +147,15 @@ func (k keyStream) Read(b []byte) (int, error) {
 	b[0] = c
 	return 1, nil
 }
+
+func unreadPacket(n int) string {
+	return terminalPacket(fmt.Sprintf("\033]7501;state=count:id=nnw-unread:app=nnw:count=%d\033\\", n))
+}
+
+func (s *State) oldestFirst(rows []int) {
+	sort.SliceStable(rows, func(i, j int) bool { return s.Items[rows[i]].When < s.Items[rows[j]].When })
+}
+
 func (s *State) ui(note string) error {
 	mode := stty("-g")
 	if mode == "" {
@@ -183,6 +193,10 @@ func (s *State) ui(note string) error {
 	pos, off, filter := 0, 0, viewUnread
 	var list listWindow
 	follow := true
+	browsing := false
+	restore := ""
+	lastCount := -1
+	defer func() { fmt.Print(unreadPacket(0)) }()
 	query, feed := "", ""
 	// Keep stories opened in this Unread session navigable until the view changes.
 	opened := map[string]bool{}
@@ -217,11 +231,27 @@ func (s *State) ui(note string) error {
 			left = 0
 		}
 		var rows []int
+		unread := 0
 		for i, a := range s.Items {
+			if !a.Seen {
+				unread++
+			}
 			if !visibleInView(a) {
 				continue
 			}
 			rows = append(rows, i)
+		}
+		if filter == viewUnread {
+			s.oldestFirst(rows)
+		}
+		if restore != "" {
+			for j, index := range rows {
+				if s.Items[index].key() == restore {
+					pos = j
+					break
+				}
+			}
+			restore = ""
 		}
 		pos = min(max(pos, 0), max(0, len(rows)-1))
 		list.layout(h, len(rows), pos, follow)
@@ -256,6 +286,7 @@ func (s *State) ui(note string) error {
 			id := previewID(*a)
 			waiting := !offline && bridgeMode() && a.Body == "" && !warm.failed[id]
 			if auto && !strings.Contains(a.Body, "(No article text in feed.)") && !readOnly && !a.Seen && strings.TrimSpace(a.Body) != "" {
+				unread--
 				if filter == viewUnread {
 					opened[id] = true
 				}
@@ -354,6 +385,10 @@ func (s *State) ui(note string) error {
 		}
 		at(h-1, 1, "\033[33m"+clip(status, w)+"\033[0m")
 		at(h, 1, viewBar(filter, w))
+		if lastCount != unread {
+			fmt.Print(unreadPacket(unread))
+			lastCount = unread
+		}
 		fmt.Print(current.diff(previous, buf.String()))
 		previous = current
 		var ch byte
@@ -405,17 +440,13 @@ func (s *State) ui(note string) error {
 				note = e.Error()
 			} else {
 				note = "Synced " + time.Now().Format("15:04")
-				visible := 0
-				for _, a := range s.Items {
-					if !visibleInView(a) {
-						continue
-					}
-					if a.key() == active {
-						pos = visible
-						break
-					}
-					visible++
+				if filter == viewUnread && !browsing {
+					clear(opened)
+					pos, off, list.start = 0, 0, 0
+				} else {
+					restore = active
 				}
+				lastCount = -1
 			}
 			if e = save(stateFile, s); e != nil {
 				return e
@@ -444,6 +475,7 @@ func (s *State) ui(note string) error {
 			if d == '<' {
 				if m, valid := readMouse(keys); valid {
 					if target, clicked := list.mouse(m, left, w, h, len(rows), &off); clicked {
+						browsing = true
 						pos, off, auto, follow = target, 0, true, false
 						note = ""
 					} else if m.x <= left && (m.button == 64 || m.button == 65) {
@@ -515,12 +547,16 @@ func (s *State) ui(note string) error {
 			}
 			return nil
 		case 'j', 'k':
-			follow = true
+			follow = ch == 'j' || filter != viewUnread
 			if ch == 'j' {
 				pos++
 			} else {
 				pos--
+				if !follow {
+					list.start = max(0, min(pos, max(list.start, pos-list.count+1)))
+				}
 			}
+			browsing = pos > 0
 			off = 0
 			auto = true
 		case ' ':
@@ -533,6 +569,7 @@ func (s *State) ui(note string) error {
 			off = max(0, off-h+6)
 		case 'f', '1', '2', '3', '4', 'a', 'u', 'd', '*':
 			follow = true
+			browsing = false
 			clear(opened)
 			filter = chooseView(ch, filter)
 			if ch == '1' || ch == 'a' {
@@ -544,6 +581,7 @@ func (s *State) ui(note string) error {
 			auto = true
 		case 9:
 			follow = true
+			browsing = false
 			clear(opened)
 			if feed == "" && i >= 0 {
 				feed = s.Items[i].Feed
@@ -555,6 +593,7 @@ func (s *State) ui(note string) error {
 			auto = true
 		case '/':
 			follow = true
+			browsing = false
 			clear(opened)
 			query = ""
 			previous.rows[h-1].Reset()
@@ -633,17 +672,13 @@ func (s *State) ui(note string) error {
 				note = e.Error()
 			} else {
 				note = "Synced " + time.Now().Format("15:04")
-				visible := 0
-				for _, a := range s.Items {
-					if !visibleInView(a) {
-						continue
-					}
-					if a.key() == active {
-						pos = visible
-						break
-					}
-					visible++
+				if filter == viewUnread && !browsing {
+					clear(opened)
+					pos, off, list.start = 0, 0, 0
+				} else {
+					restore = active
 				}
+				lastCount = -1
 			}
 			if e = save(stateFile, s); e != nil {
 				return e
